@@ -320,3 +320,27 @@ input[type="range"].lg-slider::-moz-range-thumb {
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.4);
 }
+
+/* Keyboard focus accessibility across Liquid Glass controls */
+.liquid-glass button:focus-visible,
+.liquid-glass-sheet button:focus-visible,
+.liquid-glass-modal button:focus-visible,
+input[type="range"].lg-slider:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.9);
+  outline-offset: 2px;
+}
+
+/* Accessibility: honor OS Reduced Motion preference cleanly */
+@media (prefers-reduced-motion: reduce) {
+  .animate-glass-enter,
+  .animate-glass-ring {
+    animation: none !important;
+  }
+  .liquid-glass,
+  .liquid-glass-card,
+  .liquid-glass-btn,
+  .hud-adaptive-layer {
+    transition: none !important;
+  }
+}
+

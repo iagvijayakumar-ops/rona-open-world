@@ -49,10 +49,15 @@ import {
   isExtraInteriorId,
   WorldChunkManager,
 } from './worldChunkManager';
-import { CutsceneBeat, InteriorId } from '../data/gameData';
+import { CutsceneBeat, GraphicsQuality, InteriorId } from '../data/gameData';
 import { soundEngine, VehicleAudioCategory } from '../audio/soundEngine';
 import { computeGpsRoute, GpsRoute } from './gpsRouter';
 import { DEFAULT_VEHICLE_MODS, VehicleModConfig } from './jobSystem';
+import {
+  computePoliceDetectionRadius,
+  hasLineOfSight2D,
+  PoliceAiState,
+} from './policeAndWeatherMath';
 
 export type CutsceneShot = CutsceneBeat['cameraShot'] | null;
 export type TimeOfDay = 'day' | 'dusk' | 'night';
@@ -102,11 +107,19 @@ export interface WorldTelemetry {
   npcDialog: { speaker: string; text: string } | null;
   zone: string;
   fps: number;
+  frameTimeMs: number;
+  drawCalls: number;
+  triangles: number;
+  gpuGeometries: number;
+  gpuTextures: number;
+  qualityProfile: GraphicsQuality;
   gpuRenderer: string;
   isSoftwareGl: boolean;
   heat: number;
   bustedProgress: number;
   closestPoliceDist: number;
+  policeState: PoliceAiState;
+  policeHasLos: boolean;
   policeEvading: boolean;
   evadeTimerSec: number;
   arrestState: ArrestState | null;
@@ -123,7 +136,7 @@ export interface WorldTelemetry {
   cc0Loaded?: boolean;
   isCrouching: boolean;
   dayBlend: number;
-  activeChunkCoords: { cx: number; cz: number; count: number };
+  activeChunkCoords: { cx: number; cz: number; count: number; streamedCount?: number; builtTotal?: number; disposedTotal?: number };
   customWaypoint: { x: number; z: number; label: string } | null;
   nearDronePrompt: string | null;
   nearStealthTakedown: string | null;
@@ -293,6 +306,15 @@ export class NagaraWorld {
 
   private isSoftwareGl = false;
   private gpuRenderer = 'WebGL2';
+  private graphicsQuality: GraphicsQuality = 'high';
+  private bloomEnabled = true;
+  private lowFpsDurationSec = 0;
+  private lastFrameTimeMs = 16.6;
+  private policeState: PoliceAiState = 'idle';
+  private policeHasLos = false;
+  private policeLastKnownPos = new THREE.Vector2(0, 0);
+  private policeSearchAngle = 0;
+  private policeLosLostSec = 0;
   private disposed = false;
   private paused = false;
 
@@ -1571,13 +1593,43 @@ export class NagaraWorld {
     this.mouseSensitivity = Math.max(0.4, Math.min(2.2, s));
   }
 
-  public setGraphicsQuality(quality: 'high' | 'balanced') {
-    const pr = this.isSoftwareGl
-      ? 1
-      : quality === 'balanced'
-        ? 1
-        : Math.min(window.devicePixelRatio || 1, 2);
-    this.renderer.setPixelRatio(pr);
+  public setGraphicsQuality(quality: GraphicsQuality | 'balanced') {
+    const normalized: GraphicsQuality = quality === 'balanced' ? 'medium' : quality;
+    this.graphicsQuality = normalized;
+    this.lowFpsDurationSec = 0;
+
+    if (this.isSoftwareGl || normalized === 'low') {
+      this.renderer.setPixelRatio(1);
+      this.renderer.shadowMap.enabled = false;
+      this.bloomEnabled = false;
+      this.camera.far = 260;
+      this.chunkManager?.setChunkRadius(1);
+    } else if (normalized === 'medium') {
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.35));
+      this.renderer.shadowMap.enabled = true;
+      if (this.sunLight) {
+        this.sunLight.shadow.mapSize.set(1024, 1024);
+        this.sunLight.shadow.map?.dispose();
+        this.sunLight.shadow.map = null;
+      }
+      this.bloomEnabled = true;
+      if (this.bloomPass) this.bloomPass.strength = 0.24;
+      this.camera.far = 420;
+      this.chunkManager?.setChunkRadius(2);
+    } else {
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      this.renderer.shadowMap.enabled = true;
+      if (this.sunLight) {
+        this.sunLight.shadow.mapSize.set(2048, 2048);
+        this.sunLight.shadow.map?.dispose();
+        this.sunLight.shadow.map = null;
+      }
+      this.bloomEnabled = true;
+      if (this.bloomPass) this.bloomPass.strength = 0.34;
+      this.camera.far = 620;
+      this.chunkManager?.setChunkRadius(2);
+    }
+    this.camera.updateProjectionMatrix();
   }
 
   public setCustomWaypoint(wp: { x: number; z: number; label: string } | null) {
@@ -2777,10 +2829,32 @@ export class NagaraWorld {
   private scheduleNextFrame() {
     if (this.disposed) return;
     if (this.isSoftwareGl) {
-      // Software WebGL afterDraw pacing so UI stays silky responsive
-      this.animId = window.setTimeout(() => {
-        if (!this.disposed) this.tick();
-      }, 36);
+      // Software WebGL GPU-fence pacing so CPU draw completes before queuing next frame
+      const gl = this.renderer.getContext() as WebGL2RenderingContext;
+      const sync = typeof gl.fenceSync === 'function' ? gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) : null;
+      if (sync) {
+        gl.flush();
+        const poll = () => {
+          if (this.disposed) {
+            gl.deleteSync(sync);
+            return;
+          }
+          const state = gl.getSyncParameter(sync, gl.SYNC_STATUS);
+          if (state === gl.UNSIGNALED) {
+            this.animId = window.setTimeout(poll, 6);
+          } else {
+            gl.deleteSync(sync);
+            this.animId = window.setTimeout(() => {
+              if (!this.disposed) this.tick();
+            }, 64);
+          }
+        };
+        this.animId = window.setTimeout(poll, 6);
+      } else {
+        this.animId = window.setTimeout(() => {
+          if (!this.disposed) this.tick();
+        }, 64);
+      }
     } else {
       this.animId = requestAnimationFrame(() => this.tick());
     }
@@ -2789,14 +2863,29 @@ export class NagaraWorld {
   private tick() {
     if (this.disposed) return;
     const now = performance.now();
-    const dt = Math.min(0.05, (now - this.lastTime) / 1000);
+    const rawFrameMs = now - this.lastTime;
+    const dt = Math.min(0.05, Math.max(0.001, rawFrameMs / 1000));
     this.lastTime = now;
     this.elapsedTotal += dt;
+    this.lastFrameTimeMs = this.lastFrameTimeMs * 0.85 + Math.min(200, Math.max(1, rawFrameMs)) * 0.15;
 
     this.frameCounter++;
     this.fpsAccum += dt;
     if (this.fpsAccum >= 0.5) {
       this.measuredFps = Math.round(this.frameCounter / this.fpsAccum);
+      // Dynamic quality fallback on hardware GPUs experiencing sustained sub-22 FPS
+      if (!this.isSoftwareGl && !this.paused) {
+        if (this.measuredFps < 22 && this.graphicsQuality !== 'low') {
+          this.lowFpsDurationSec += this.fpsAccum;
+          if (this.lowFpsDurationSec >= 6.0) {
+            const nextQ: GraphicsQuality = this.graphicsQuality === 'high' ? 'medium' : 'low';
+            this.setGraphicsQuality(nextQ);
+            this.callbacks.onToast(`Dynamic performance guard switched graphics to ${nextQ.toUpperCase()} for smoother FPS.`);
+          }
+        } else {
+          this.lowFpsDurationSec = Math.max(0, this.lowFpsDurationSec - this.fpsAccum);
+        }
+      }
       this.frameCounter = 0;
       this.fpsAccum = 0;
     }
@@ -2992,8 +3081,8 @@ export class NagaraWorld {
       });
     }
 
-    // Render: crisp direct render on software WebGL for high FPS, subtle UnrealBloom on GPU
-    if (this.isSoftwareGl) {
+    // Render: direct render on software WebGL or LOW profile; UnrealBloom composer on MEDIUM/HIGH GPU
+    if (this.isSoftwareGl || !this.bloomEnabled) {
       this.renderer.render(this.scene, this.camera);
     } else {
       this.composer.render();
@@ -3892,34 +3981,80 @@ export class NagaraWorld {
     let closestCopZ = pz;
 
     const activePursuers = this.heat === 0 ? 0 : Math.min(this.policeUnits.length, 1 + this.heat);
+    const detectionRadius = computePoliceDetectionRadius(this.heat, this.floodStage, this.rainEnabled);
+    let anyCopHasLos = false;
 
-    for (let i = 0; i < this.policeUnits.length; i++) {
-      const cop = this.policeUnits[i];
-      const pursuing = i < activePursuers && this.currentInterior === 'EXTERIOR';
-
-      if (cop.rig.redLight && cop.rig.blueLight) {
-        cop.rig.redLight.emissiveIntensity = pursuing && flash ? 3.2 : 0.35;
-        cop.rig.blueLight.emissiveIntensity = pursuing && !flash ? 3.2 : 0.35;
-      }
-
-      if (pursuing) {
-        // Interceptors aim 22m ahead of player's velocity vector to cut off escape routes!
-        const leadFactor = cop.role === 'intercept' ? 1.45 : 0.25;
-        const targetX = px + pvx * leadFactor;
-        const targetZ = pz + pvz * leadFactor;
-
+    if (this.heat > 0 && this.currentInterior === 'EXTERIOR') {
+      // Check real 2D Line of Sight across building colliders for active STF units
+      for (let i = 0; i < activePursuers; i++) {
+        const cop = this.policeUnits[i];
         const directDist = Math.hypot(px - cop.x, pz - cop.z);
         if (directDist < closestCop) {
           closestCop = directDist;
           closestCopX = cop.x;
           closestCopZ = cop.z;
         }
+        const canSee =
+          directDist <= 15 ||
+          hasLineOfSight2D(cop.x, cop.z, px, pz, detectionRadius, (sx, sz) => this.hitsBuilding(sx, sz, 0.25));
+        if (canSee) {
+          anyCopHasLos = true;
+        }
+      }
 
-        const dx = (directDist < 18 ? px : targetX) - cop.x;
-        const dz = (directDist < 18 ? pz : targetZ) - cop.z;
+      if (anyCopHasLos) {
+        this.policeLastKnownPos.set(px, pz);
+        this.policeLosLostSec = 0;
+        this.policeHasLos = true;
+        this.policeState = 'pursuit';
+      } else {
+        this.policeHasLos = false;
+        this.policeLosLostSec += dt;
+        this.policeSearchAngle += dt * 0.55;
+        this.policeState = this.evadeTimer > 1.0 ? 'evading' : 'searching';
+      }
+    } else {
+      this.policeHasLos = false;
+      this.policeLosLostSec = 0;
+      this.policeState = 'idle';
+    }
+
+    for (let i = 0; i < this.policeUnits.length; i++) {
+      const cop = this.policeUnits[i];
+      const engaged = i < activePursuers && this.currentInterior === 'EXTERIOR';
+
+      if (cop.rig.redLight && cop.rig.blueLight) {
+        cop.rig.redLight.emissiveIntensity = engaged && flash ? 3.2 : 0.35;
+        cop.rig.blueLight.emissiveIntensity = engaged && !flash ? 3.2 : 0.35;
+      }
+
+      if (engaged) {
+        let targetX = this.policeLastKnownPos.x;
+        let targetZ = this.policeLastKnownPos.y;
+        let chaseSpd = Math.min(34, 15 + this.heat * 3.8);
+
+        if (this.policeHasLos) {
+          // Visual contact active: interceptors lead player's velocity vector to cut off escapes
+          const leadFactor = cop.role === 'intercept' ? 1.4 : 0.25;
+          const directDist = Math.hypot(px - cop.x, pz - cop.z);
+          targetX = directDist < 18 ? px : px + pvx * leadFactor;
+          targetZ = directDist < 18 ? pz : pz + pvz * leadFactor;
+        } else {
+          // Visual contact lost: drive to Last-Known Position (LKP), then sweep a radial search pattern
+          const distToLkp = Math.hypot(this.policeLastKnownPos.x - cop.x, this.policeLastKnownPos.y - cop.z);
+          chaseSpd = Math.min(24, 13 + this.heat * 2.2);
+          if (distToLkp < 24 || this.policeLosLostSec > 3.5) {
+            const sweepRadius = 22 + (i % 3) * 14;
+            const angle = this.policeSearchAngle + i * 2.1;
+            targetX = this.policeLastKnownPos.x + Math.cos(angle) * sweepRadius;
+            targetZ = this.policeLastKnownPos.y + Math.sin(angle) * sweepRadius;
+          }
+        }
+
+        const dx = targetX - cop.x;
+        const dz = targetZ - cop.z;
         const dist = Math.hypot(dx, dz);
 
-        const chaseSpd = Math.min(34, 15 + this.heat * 3.8);
         if (dist > 4.2) {
           const wantYaw = Math.atan2(dx, dz);
           let diff = wantYaw - cop.yaw;
@@ -3983,26 +4118,35 @@ export class NagaraWorld {
       soundEngine.updateSpatialSiren(false, 999, 0);
     }
 
-    // Evasion countdown when player outruns police (> 76m away for 15s)
+    // Evasion countdown when player breaks visual contact (LOS broken > 2s or outruns > 72m)
     if (this.heat > 0 && this.currentInterior === 'EXTERIOR') {
-      if (closestCop > 76) {
-        this.evadeTimer += dt;
+      if (!this.policeHasLos && (closestCop > 42 || this.policeLosLostSec > 2.5)) {
+        const evadeRate = closestCop > 75 ? 1.25 : 0.85;
+        this.evadeTimer += dt * evadeRate;
         if (this.evadeTimer >= 15) {
           this.evadeTimer = 0;
+          this.policeLosLostSec = 0;
           this.bustedProgress = 0;
+          this.policeState = 'idle';
           this.setHeat(0);
-          this.callbacks.onToast('STF pursuit lost — Wanted Level cleared!');
+          this.callbacks.onToast('STF lost visual contact — Wanted Level cleared!');
         }
       } else {
-        this.evadeTimer = Math.max(0, this.evadeTimer - dt * 1.5);
+        this.evadeTimer = Math.max(0, this.evadeTimer - dt * 1.8);
       }
     } else {
       this.evadeTimer = 0;
     }
 
-    // Arrest progress meter when police close in and player is slow/trapped
+    // Arrest progress meter when police have LOS, close in, and player is slow/trapped
     const playerSpeed = Math.hypot(pvx, pvz);
-    if (this.heat > 0 && this.currentInterior === 'EXTERIOR' && closestCop < 9.5 && playerSpeed < 5.0) {
+    if (
+      this.heat > 0 &&
+      this.currentInterior === 'EXTERIOR' &&
+      this.policeHasLos &&
+      closestCop < 9.5 &&
+      playerSpeed < 5.0
+    ) {
       this.bustedProgress = Math.min(100, this.bustedProgress + dt * 34);
       if (this.bustedProgress >= 100) {
         this.triggerArrestSequence();
@@ -4391,12 +4535,20 @@ export class NagaraWorld {
       npcDialog: this.npcDialog ? { speaker: this.npcDialog.speaker, text: this.npcDialog.text } : null,
       zone: interiorNames[this.currentInterior],
       fps: this.measuredFps,
+      frameTimeMs: Number(this.lastFrameTimeMs.toFixed(1)),
+      drawCalls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+      gpuGeometries: this.renderer.info.memory.geometries,
+      gpuTextures: this.renderer.info.memory.textures,
+      qualityProfile: this.graphicsQuality,
       gpuRenderer: this.gpuRenderer,
       isSoftwareGl: this.isSoftwareGl,
       heat: this.heat,
       bustedProgress: Math.round(this.bustedProgress),
       closestPoliceDist: this.closestPoliceDist,
-      policeEvading: this.heat > 0 && this.evadeTimer > 0.5,
+      policeState: this.policeState,
+      policeHasLos: this.policeHasLos,
+      policeEvading: this.heat > 0 && (this.evadeTimer > 0.5 || !this.policeHasLos),
       evadeTimerSec: Math.max(0, Math.ceil(15 - this.evadeTimer)),
       arrestState: this.arrestState,
       playerHealth: Math.round(this.playerHealth),

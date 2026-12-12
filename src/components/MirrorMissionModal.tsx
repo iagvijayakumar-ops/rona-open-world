@@ -20,6 +20,7 @@ import {
   TacticId,
 } from '../data/gameData';
 import { soundEngine } from '../audio/soundEngine';
+import { evaluateScenarioMastery } from '../game/missionEngine';
 
 interface MirrorMissionModalProps {
   open: boolean;
@@ -413,53 +414,84 @@ export const MirrorMissionModal: React.FC<MirrorMissionModalProps> = ({
                 </div>
               </div>
             ) : (
-              <div className="p-4 border-t border-zinc-800 bg-[#121826] space-y-3">
-                <div className="flex items-start gap-3">
-                  <CheckCircle2
-                    className={`w-6 h-6 shrink-0 ${verdict === 'WON' ? 'text-emerald-400' : 'text-rose-400'}`}
-                  />
-                  <div>
-                    <h4 className="font-display text-base font-bold text-zinc-100">
-                      {verdict === 'WON'
-                        ? 'Call Terminated — Mother Safe & 1930 Report Filed'
-                        : 'Mother Panicked — Reset and Shatter Their Cover'}
-                    </h4>
-                    <p className="text-xs text-zinc-300 mt-1">
-                      {verdict === 'WON'
-                        ? 'You used the exact manipulation patterns you learned on The Line to spot the forged warrant, break isolation, and execute the 1930 protocol.'
-                        : 'Keep Mother calm by inspecting the forged warrant anomalies and stamping the impostor’s tactics first.'}
-                    </p>
+              (() => {
+                const elapsed = Math.max(1, Math.round((Date.now() - startTimeRef.current) / 1000));
+                const mastery = evaluateScenarioMastery({
+                  won: verdict === 'WON',
+                  anomaliesFound: foundAnomalies.length,
+                  totalAnomalies: MIRROR_WARRANT_ANOMALIES.length,
+                  stampedTactics,
+                  protocolCompleted: protocolStep >= 3,
+                  timeSec: elapsed,
+                });
+                return (
+                  <div className="p-4 border-t border-zinc-800 bg-[#121826] space-y-3 max-h-[42vh] overflow-y-auto">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start gap-2.5">
+                        <CheckCircle2
+                          className={`w-5 h-5 shrink-0 mt-0.5 ${verdict === 'WON' ? 'text-emerald-400' : 'text-rose-400'}`}
+                        />
+                        <div>
+                          <h4 className="font-display text-sm font-bold text-zinc-100">
+                            {verdict === 'WON'
+                              ? 'Call Terminated — Mother Safe & 1930 Report Filed'
+                              : 'Mother Panicked — Reset and Shatter Their Cover'}
+                          </h4>
+                          <p className="text-[11.5px] text-zinc-300 mt-0.5">{mastery.narrativeSummary}</p>
+                        </div>
+                      </div>
+                      <div className="shrink-0 text-right px-2.5 py-1 rounded-lg bg-white/5 border border-white/15">
+                        <div className="text-[10px] uppercase tracking-wider text-zinc-400">{mastery.grade}</div>
+                        <div className="text-sm font-bold tabular-nums text-emerald-300">{mastery.totalScore}/100</div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {mastery.pillars.map((p) => (
+                        <div
+                          key={p.id}
+                          className="p-2.5 rounded-lg bg-[#0d121d] border border-zinc-800/90 space-y-0.5"
+                        >
+                          <div className="flex items-center justify-between text-[11px] font-semibold">
+                            <span className={p.passed ? 'text-emerald-300' : 'text-amber-300'}>{p.label}</span>
+                            <span className="font-mono text-zinc-400">{p.score}/25</span>
+                          </div>
+                          <p className="text-[10.5px] text-zinc-400 leading-snug">{p.explanation}</p>
+                        </div>
+                      ))}
+                    </div>
+
+                    {verdict === 'WON' ? (
+                      <button
+                        onClick={() =>
+                          onComplete({
+                            won: true,
+                            timeSec: elapsed,
+                            anomaliesFound: foundAnomalies.length,
+                            tacticsStamped: stampedTactics.length,
+                            protocolCompleted: true,
+                          })
+                        }
+                        className="w-full py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-sm"
+                      >
+                        Proceed to Act 3 Finale Choice
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => {
+                          setVerdict(null);
+                          setMotherStress(40);
+                          setScammerCover(100);
+                          setProtocolStep(0);
+                        }}
+                        className="w-full py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-sm"
+                      >
+                        Retry The Mirror
+                      </button>
+                    )}
                   </div>
-                </div>
-                {verdict === 'WON' ? (
-                  <button
-                    onClick={() =>
-                      onComplete({
-                        won: true,
-                        timeSec: Math.round((Date.now() - startTimeRef.current) / 1000),
-                        anomaliesFound: foundAnomalies.length,
-                        tacticsStamped: stampedTactics.length,
-                        protocolCompleted: true,
-                      })
-                    }
-                    className="w-full py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-sm"
-                  >
-                    Proceed to Act 3 Finale Choice
-                  </button>
-                ) : (
-                  <button
-                    onClick={() => {
-                      setVerdict(null);
-                      setMotherStress(40);
-                      setScammerCover(100);
-                      setProtocolStep(0);
-                    }}
-                    className="w-full py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-sm"
-                  >
-                    Retry The Mirror
-                  </button>
-                )}
-              </div>
+                );
+              })()
             )}
           </div>
 

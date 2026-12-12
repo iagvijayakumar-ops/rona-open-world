@@ -716,10 +716,12 @@ export const GARAGE_FLEET: GarageVehicleOption[] = [
   },
 ];
 
+export type GraphicsQuality = 'low' | 'medium' | 'high';
+
 export interface GameSettings {
   mouseSensitivity: number;
   masterVolume: number;
-  graphicsQuality: 'high' | 'balanced';
+  graphicsQuality: GraphicsQuality;
   showControlsHint: boolean;
 }
 

@@ -1,7 +1,8 @@
 {
-  "name": "react-example",
+  "name": "signal-zero-underworld",
+  "description": "A cinematic Indian cyberpunk open-world investigative thriller set in a fictional futuristic metropolitan city.",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
@@ -9,7 +10,8 @@
     "start": "node server.ts",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts"
   },
   "dependencies": {
     "@google/genai": "^3.9.0",

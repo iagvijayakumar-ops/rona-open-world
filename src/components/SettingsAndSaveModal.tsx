@@ -115,17 +115,22 @@ export const SettingsAndSaveModal: React.FC<SettingsAndSaveModalProps> = ({
               />
             </div>
 
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-slate-200">Graphics Pixel Ratio</span>
-              <div className="flex gap-2">
-                {(['high', 'balanced'] as const).map((q) => (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span className="text-xs text-slate-200 block">Graphics Quality Profile</span>
+                <span className="text-[10.5px] text-slate-400">
+                  Low (iGPU) · Medium (Balanced) · High (2048px Shadows + Bloom)
+                </span>
+              </div>
+              <div className="flex gap-1.5">
+                {(['low', 'medium', 'high'] as const).map((q) => (
                   <button
                     key={q}
                     onClick={() => onUpdateSettings({ ...settings, graphicsQuality: q })}
-                    className={`px-3.5 py-1.5 rounded-lg border text-xs font-semibold capitalize transition-colors ${
+                    className={`px-3 py-1.5 rounded-lg border text-xs font-semibold capitalize transition-colors ${
                       settings.graphicsQuality === q
                         ? 'bg-cyan-500/20 border-cyan-400 text-white'
-                        : 'bg-slate-900 border-slate-800 text-slate-400'
+                        : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
                     }`}
                   >
                     {q}

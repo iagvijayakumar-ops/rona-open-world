@@ -68,8 +68,39 @@ export const TelemetryScopeModal: React.FC<TelemetryScopeModalProps> = ({
 
       <div className="space-y-1.5 font-mono">
         <div className="flex justify-between gap-2">
-          <span className="text-zinc-400">Measured FPS</span>
-          <span className="text-emerald-400 font-semibold tabular-nums">{telemetry.fps} FPS</span>
+          <span className="text-zinc-400">Measured FPS / Frame</span>
+          <span className="text-emerald-400 font-semibold tabular-nums">
+            {telemetry.fps} FPS · {telemetry.frameTimeMs} ms
+          </span>
+        </div>
+        <div className="flex justify-between gap-2">
+          <span className="text-zinc-400">Quality Profile</span>
+          <span className="text-cyan-300 uppercase">{telemetry.qualityProfile}</span>
+        </div>
+        <div className="flex justify-between gap-2">
+          <span className="text-zinc-400">Draw Calls / Tris</span>
+          <span className="text-zinc-200 tabular-nums">
+            {telemetry.drawCalls} / {telemetry.triangles.toLocaleString()}
+          </span>
+        </div>
+        <div className="flex justify-between gap-2">
+          <span className="text-zinc-400">GPU Geos / Textures</span>
+          <span className="text-zinc-200 tabular-nums">
+            {telemetry.gpuGeometries} / {telemetry.gpuTextures}
+          </span>
+        </div>
+        <div className="flex justify-between gap-2">
+          <span className="text-zinc-400">Chunks (Act/Built/Disp)</span>
+          <span className="text-zinc-200 tabular-nums">
+            {telemetry.activeChunkCoords.streamedCount ?? 0} / {telemetry.activeChunkCoords.builtTotal ?? 0} /{' '}
+            {telemetry.activeChunkCoords.disposedTotal ?? 0}
+          </span>
+        </div>
+        <div className="flex justify-between gap-2">
+          <span className="text-zinc-400">Police AI / LOS</span>
+          <span className="text-zinc-200 uppercase">
+            {telemetry.policeState} ({telemetry.policeHasLos ? 'LOS' : 'NO LOS'})
+          </span>
         </div>
         <div className="flex justify-between gap-2">
           <span className="text-zinc-400">WebGL Path</span>

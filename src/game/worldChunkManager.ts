@@ -116,6 +116,10 @@ export class WorldChunkManager {
   private lastCenterCx = Number.NaN;
   private lastCenterCz = Number.NaN;
 
+  private chunkGridRadius = CHUNK_GRID_RADIUS;
+  private chunksBuiltTotal = 0;
+  private chunksDisposedTotal = 0;
+
   // Shared geometries & materials for zero-leak chunk streaming
   private chunkGroundGeo: THREE.PlaneGeometry;
   private roadZGeo: THREE.PlaneGeometry;
@@ -124,6 +128,14 @@ export class WorldChunkManager {
   private roadMat: THREE.MeshStandardMaterial;
   private billboardGeo: THREE.PlaneGeometry;
   private billboardMats: THREE.MeshStandardMaterial[];
+  private propBarrierGeo: THREE.BoxGeometry;
+  private propConeGeo: THREE.ConeGeometry;
+  private propKioskGeo: THREE.BoxGeometry;
+  private propBarrierMat: THREE.MeshStandardMaterial;
+  private propConeMat: THREE.MeshStandardMaterial;
+  private propKioskMat: THREE.MeshStandardMaterial;
+  private sharedGeos: Set<THREE.BufferGeometry>;
+  private sharedMats: Set<THREE.Material>;
 
   private readonly treeKeys = ['tree_detailed', 'tree_detailed_dark', 'tree_oak', 'tree_oak_dark'];
 
@@ -135,6 +147,9 @@ export class WorldChunkManager {
     this.roadZGeo = new THREE.PlaneGeometry(14, CHUNK_SIZE);
     this.roadXGeo = new THREE.PlaneGeometry(CHUNK_SIZE, 14);
     this.billboardGeo = new THREE.PlaneGeometry(10.8, 4.8);
+    this.propBarrierGeo = new THREE.BoxGeometry(3.2, 1.05, 0.45);
+    this.propConeGeo = new THREE.ConeGeometry(0.28, 0.72, 6);
+    this.propKioskGeo = new THREE.BoxGeometry(1.4, 2.35, 0.5);
 
     this.sidewalkMat = new THREE.MeshStandardMaterial({
       map: textures.sidewalk,
@@ -163,11 +178,73 @@ export class WorldChunkManager {
           side: THREE.DoubleSide,
         })
     );
+
+    this.propBarrierMat = new THREE.MeshStandardMaterial({
+      color: 0xd97706,
+      roughness: 0.72,
+      metalness: 0.15,
+    });
+    this.propConeMat = new THREE.MeshStandardMaterial({
+      color: 0xf97316,
+      emissive: 0x9a3412,
+      emissiveIntensity: 0.25,
+      roughness: 0.55,
+    });
+    this.propKioskMat = new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 0.55,
+      roughness: 0.35,
+      metalness: 0.65,
+    });
+
+    this.sharedGeos = new Set<THREE.BufferGeometry>([
+      this.chunkGroundGeo,
+      this.roadZGeo,
+      this.roadXGeo,
+      this.billboardGeo,
+      this.propBarrierGeo,
+      this.propConeGeo,
+      this.propKioskGeo,
+    ]);
+    this.sharedMats = new Set<THREE.Material>([
+      this.sidewalkMat,
+      this.roadMat,
+      this.propBarrierMat,
+      this.propConeMat,
+      this.propKioskMat,
+      ...this.billboardMats,
+    ]);
+  }
+
+  public setChunkRadius(radius: 1 | 2) {
+    if (this.chunkGridRadius === radius) return;
+    this.chunkGridRadius = radius;
+    if (Number.isFinite(this.lastCenterCx) && Number.isFinite(this.lastCenterCz)) {
+      this.update(this.lastCenterCx * CHUNK_SIZE, this.lastCenterCz * CHUNK_SIZE, true);
+    }
   }
 
   public setAssetBank(bank: CC0AssetBank) {
     this.bank = bank;
-    // Rebuild existing outer chunks now that CC0 meshes are available
+    // Track GLB bank geometries/materials so chunk disposal never frees template bank assets
+    const recordTemplate = (obj: THREE.Object3D | undefined) => {
+      if (!obj) return;
+      obj.traverse((child) => {
+        if ((child as THREE.Mesh).isMesh) {
+          const mesh = child as THREE.Mesh;
+          if (mesh.geometry) this.sharedGeos.add(mesh.geometry);
+          if (Array.isArray(mesh.material)) {
+            mesh.material.forEach((m) => this.sharedMats.add(m));
+          } else if (mesh.material) {
+            this.sharedMats.add(mesh.material);
+          }
+        }
+      });
+    };
+    Object.values(bank.nature).forEach((gltf) => recordTemplate(gltf?.scene));
+    Object.values(bank.buildings).forEach((gltf) => recordTemplate(gltf?.scene));
+
     const prevCx = this.lastCenterCx;
     const prevCz = this.lastCenterCz;
     this.clearAllChunks();
@@ -183,6 +260,7 @@ export class WorldChunkManager {
     for (let i = 0; i < this.billboardMats.length; i++) {
       this.billboardMats[i].emissiveIntensity = bbEmissive;
     }
+    this.propKioskMat.emissiveIntensity = THREE.MathUtils.lerp(0.55, 0.16, dayFactor);
   }
 
   public update(playerX: number, playerZ: number, force = false): boolean {
@@ -195,9 +273,10 @@ export class WorldChunkManager {
     this.lastCenterCx = centerCx;
     this.lastCenterCz = centerCz;
 
+    const r = this.chunkGridRadius;
     const needed = new Set<string>();
-    for (let dx = -CHUNK_GRID_RADIUS; dx <= CHUNK_GRID_RADIUS; dx++) {
-      for (let dz = -CHUNK_GRID_RADIUS; dz <= CHUNK_GRID_RADIUS; dz++) {
+    for (let dx = -r; dx <= r; dx++) {
+      for (let dz = -r; dz <= r; dz++) {
         const cx = centerCx + dx;
         const cz = centerCz + dz;
         // Core 3x3 (|cx| <= 1 && |cz| <= 1) is the hand-crafted hero city [-180..180]
@@ -208,15 +287,18 @@ export class WorldChunkManager {
           const chunk = this.buildChunk(cx, cz);
           this.activeChunks.set(key, chunk);
           this.scene.add(chunk.group);
+          this.chunksBuiltTotal++;
         }
       }
     }
 
-    // Unload out-of-range chunks
+    // Unload & properly dispose out-of-range chunks to prevent WebGL memory leaks
     for (const [key, chunk] of this.activeChunks.entries()) {
       if (!needed.has(key)) {
         this.scene.remove(chunk.group);
+        this.disposeChunkGroup(chunk.group);
         this.activeChunks.delete(key);
+        this.chunksDisposedTotal++;
       }
     }
 
@@ -234,18 +316,53 @@ export class WorldChunkManager {
     return this.allColliders;
   }
 
-  public getActiveChunkInfo(): { cx: number; cz: number; count: number } {
+  public getActiveChunkInfo(): {
+    cx: number;
+    cz: number;
+    count: number;
+    streamedCount: number;
+    builtTotal: number;
+    disposedTotal: number;
+  } {
+    const gridSpan = this.chunkGridRadius * 2 + 1;
+    const totalSlots = gridSpan * gridSpan;
     return {
       cx: Number.isFinite(this.lastCenterCx) ? this.lastCenterCx : 0,
       cz: Number.isFinite(this.lastCenterCz) ? this.lastCenterCz : 0,
-      // 25 total active slots in 5x5 grid (core 3x3 + streamed outer chunks)
-      count: 25,
+      count: Math.min(totalSlots, this.activeChunks.size + 9),
+      streamedCount: this.activeChunks.size,
+      builtTotal: this.chunksBuiltTotal,
+      disposedTotal: this.chunksDisposedTotal,
     };
+  }
+
+  private disposeChunkGroup(group: THREE.Group) {
+    const localGeos = new Set<THREE.BufferGeometry>();
+    const localMats = new Set<THREE.Material>();
+    group.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) {
+        const mesh = child as THREE.Mesh;
+        if (mesh.geometry && !this.sharedGeos.has(mesh.geometry)) {
+          localGeos.add(mesh.geometry);
+        }
+        if (Array.isArray(mesh.material)) {
+          for (const m of mesh.material) {
+            if (m && !this.sharedMats.has(m)) localMats.add(m);
+          }
+        } else if (mesh.material && !this.sharedMats.has(mesh.material)) {
+          localMats.add(mesh.material);
+        }
+      }
+    });
+    localGeos.forEach((g) => g.dispose());
+    localMats.forEach((m) => m.dispose());
   }
 
   private clearAllChunks() {
     for (const chunk of this.activeChunks.values()) {
       this.scene.remove(chunk.group);
+      this.disposeChunkGroup(chunk.group);
+      this.chunksDisposedTotal++;
     }
     this.activeChunks.clear();
     this.allColliders.length = 0;
@@ -373,6 +490,33 @@ export class WorldChunkManager {
       group.add(stall);
     }
 
+    // District-specific environmental storytelling props (using shared geometries/materials for zero GC/draw bloat)
+    if (theme === 'industrial' || theme === 'old_rona') {
+      // Flood-drainage hazard barrier & warning cones near canal curbs
+      const barrier = new THREE.Mesh(this.propBarrierGeo, this.propBarrierMat);
+      barrier.position.set(9.2, 0.56, 18);
+      barrier.rotation.y = (cSeed % 3) * 0.14;
+      group.add(barrier);
+      for (let k = 0; k < 2; k++) {
+        const cone = new THREE.Mesh(this.propConeGeo, this.propConeMat);
+        cone.position.set(8.6 + k * 1.4, 0.39, 19.3);
+        group.add(cone);
+      }
+    } else if (theme === 'civic') {
+      // Cyber STF checkpoint barricade cones along Secretariat avenues
+      for (let k = 0; k < 3; k++) {
+        const cone = new THREE.Mesh(this.propConeGeo, this.propConeMat);
+        cone.position.set(-8.2, 0.39, -12 + k * 2.2);
+        group.add(cone);
+      }
+    } else {
+      // Silk Grid / Tech Sector civic cyber-news & evidence info kiosk
+      const kiosk = new THREE.Mesh(this.propKioskGeo, this.propKioskMat);
+      kiosk.position.set(9.6, 1.22, -16);
+      kiosk.rotation.y = -Math.PI / 2;
+      group.add(kiosk);
+    }
+
     if (this.bank) {
       const tKey = this.treeKeys[cSeed % this.treeKeys.length];
       const tree = cloneCyberpunkFoliage(this.bank.nature[tKey], 5.6 + (cSeed % 3) * 0.9, this.textures, false, cSeed % 9);
@@ -398,8 +542,14 @@ export class WorldChunkManager {
     this.roadZGeo.dispose();
     this.roadXGeo.dispose();
     this.billboardGeo.dispose();
+    this.propBarrierGeo.dispose();
+    this.propConeGeo.dispose();
+    this.propKioskGeo.dispose();
     this.sidewalkMat.dispose();
     this.roadMat.dispose();
+    this.propBarrierMat.dispose();
+    this.propConeMat.dispose();
+    this.propKioskMat.dispose();
     this.billboardMats.forEach((m) => m.dispose());
   }
 }
