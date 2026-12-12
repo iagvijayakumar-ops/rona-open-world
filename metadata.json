@@ -1,0 +1,6 @@
+{
+  "name": "SIGNAL ZERO: UNDERWORLD",
+  "description": "Neo-Tokyo x Bengaluru cyberpunk 3D open-world crime and psychological inoculation game set in flooded RONA, featuring Dark-Web Leak Dossiers, live AI con-calls, Operation Monsoon Ransom, real-time 3D cutscenes, and Act 2: The Mirror.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
