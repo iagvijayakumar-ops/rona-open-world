@@ -14,8 +14,16 @@ interface ArchMatCache {
   concreteMid: THREE.MeshStandardMaterial;
   concreteWarm: THREE.MeshStandardMaterial;
   concreteLight: THREE.MeshStandardMaterial;
+  concreteTerracotta: THREE.MeshStandardMaterial;
+  concreteOchre: THREE.MeshStandardMaterial;
+  concreteMint: THREE.MeshStandardMaterial;
+  concreteSandstone: THREE.MeshStandardMaterial;
+  concreteBrick: THREE.MeshStandardMaterial;
+  concreteRust: THREE.MeshStandardMaterial;
   steelDark: THREE.MeshStandardMaterial;
-  glassTech: THREE.MeshStandardMaterial;
+  glassTechTeal: THREE.MeshStandardMaterial;
+  glassTechCobalt: THREE.MeshStandardMaterial;
+  glassTechBronze: THREE.MeshStandardMaterial;
   glassSilk: THREE.MeshStandardMaterial;
   glassCivic: THREE.MeshStandardMaterial;
   glassWarm: THREE.MeshStandardMaterial;
@@ -39,62 +47,108 @@ function getArchMaterials(textures: ProceduralTextures): ArchMatCache {
 
   const mats: ArchMatCache = {
     concreteDark: new THREE.MeshStandardMaterial({
-      color: 0x334155,
+      color: 0x202736,
       map: textures.sidewalk,
-      bumpMap: textures.plasterBump,
-      bumpScale: 0.025,
       roughness: 0.84,
       metalness: 0.14,
     }),
     concreteMid: new THREE.MeshStandardMaterial({
-      color: 0x4a5568,
+      color: 0x333e50,
       map: textures.plasterWall,
-      bumpMap: textures.plasterBump,
-      bumpScale: 0.025,
       roughness: 0.8,
       metalness: 0.12,
     }),
     concreteWarm: new THREE.MeshStandardMaterial({
-      color: 0x7c7063,
+      color: 0x7a6552,
       map: textures.plasterWall,
-      bumpMap: textures.plasterBump,
-      bumpScale: 0.025,
-      roughness: 0.86,
-      metalness: 0.08,
+      roughness: 0.88,
+      metalness: 0.06,
     }),
     concreteLight: new THREE.MeshStandardMaterial({
-      color: 0x8d99ae,
+      color: 0x737d8c,
       map: textures.plasterWall,
-      bumpMap: textures.plasterBump,
-      bumpScale: 0.025,
       roughness: 0.78,
       metalness: 0.14,
     }),
-    steelDark: new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
-      roughness: 0.36,
-      metalness: 0.82,
-      envMapIntensity: 1.4,
+    // Silk Grid & Markets distinctive Indian urban facades
+    concreteTerracotta: new THREE.MeshStandardMaterial({
+      color: 0x9a4c36,
+      map: textures.plasterWall,
+      roughness: 0.88,
+      metalness: 0.05,
     }),
-    glassTech: new THREE.MeshStandardMaterial({
-      color: 0x1e3a5f,
+    concreteOchre: new THREE.MeshStandardMaterial({
+      color: 0xb08338,
+      map: textures.plasterWall,
+      roughness: 0.86,
+      metalness: 0.05,
+    }),
+    concreteMint: new THREE.MeshStandardMaterial({
+      color: 0x5c8478,
+      map: textures.plasterWall,
+      roughness: 0.86,
+      metalness: 0.06,
+    }),
+    concreteSandstone: new THREE.MeshStandardMaterial({
+      color: 0x998063,
+      map: textures.plasterWall,
+      roughness: 0.85,
+      metalness: 0.06,
+    }),
+    // Shady Ward & Industrial weathered brick / rusted corrugated metal
+    concreteBrick: new THREE.MeshStandardMaterial({
+      color: 0x5d372c,
+      map: textures.plasterWall,
+      roughness: 0.92,
+      metalness: 0.08,
+    }),
+    concreteRust: new THREE.MeshStandardMaterial({
+      color: 0x4d3c34,
+      map: textures.sidewalk,
+      roughness: 0.78,
+      metalness: 0.42,
+    }),
+    steelDark: new THREE.MeshStandardMaterial({
+      color: 0x151a24,
+      roughness: 0.42,
+      metalness: 0.74,
+    }),
+    // Tech Sector reflective glass towers (Teal, Cobalt Blue, Smoked-Bronze)
+    glassTechTeal: new THREE.MeshStandardMaterial({
+      color: 0x134e5e,
       map: textures.glassTower,
-      emissive: new THREE.Color(0xffe8a3),
+      emissive: new THREE.Color(0x2dd4bf),
       emissiveMap: textures.glassTowerEmissive,
-      emissiveIntensity: 0.85,
+      emissiveIntensity: 0.78,
       roughness: 0.14,
-      metalness: 0.85,
-      envMapIntensity: 1.6,
+      metalness: 0.82,
+    }),
+    glassTechCobalt: new THREE.MeshStandardMaterial({
+      color: 0x1d3b6e,
+      map: textures.glassTower,
+      emissive: new THREE.Color(0x38bdf8),
+      emissiveMap: textures.glassTowerEmissive,
+      emissiveIntensity: 0.82,
+      roughness: 0.14,
+      metalness: 0.8,
+    }),
+    glassTechBronze: new THREE.MeshStandardMaterial({
+      color: 0x4d3a2c,
+      map: textures.glassTower,
+      emissive: new THREE.Color(0xfbbf24),
+      emissiveMap: textures.glassTowerEmissive,
+      emissiveIntensity: 0.65,
+      roughness: 0.16,
+      metalness: 0.84,
     }),
     glassSilk: new THREE.MeshStandardMaterial({
       color: 0x243044,
       map: textures.silkFacade,
-      emissive: new THREE.Color(0xffe8a3),
+      emissive: new THREE.Color(0xf59e0b),
       emissiveMap: textures.silkFacadeEmissive,
-      emissiveIntensity: 0.75,
-      roughness: 0.16,
-      metalness: 0.78,
-      envMapIntensity: 1.5,
+      emissiveIntensity: 0.8,
+      roughness: 0.18,
+      metalness: 0.65,
     }),
     glassCivic: new THREE.MeshStandardMaterial({
       color: 0x3b485c,
@@ -102,9 +156,8 @@ function getArchMaterials(textures: ProceduralTextures): ArchMatCache {
       emissive: new THREE.Color(0xfef3c7),
       emissiveMap: textures.silkFacadeEmissive,
       emissiveIntensity: 0.42,
-      roughness: 0.2,
-      metalness: 0.68,
-      envMapIntensity: 1.35,
+      roughness: 0.22,
+      metalness: 0.62,
     }),
     glassWarm: new THREE.MeshStandardMaterial({
       color: 0x453d34,
@@ -113,8 +166,7 @@ function getArchMaterials(textures: ProceduralTextures): ArchMatCache {
       emissiveMap: textures.silkFacadeEmissive,
       emissiveIntensity: 0.48,
       roughness: 0.28,
-      metalness: 0.45,
-      envMapIntensity: 1.2,
+      metalness: 0.42,
     }),
     awningCyan: new THREE.MeshStandardMaterial({ color: 0x0e7490, roughness: 0.55, metalness: 0.2 }),
     awningAmber: new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.58, metalness: 0.15 }),
@@ -188,17 +240,24 @@ export function createArchitecturalBuilding(
   const g = new THREE.Group();
   const m = getArchMaterials(textures);
 
+  const silkShells = [m.concreteTerracotta, m.concreteOchre, m.concreteMint, m.concreteSandstone];
+  const oldRonaShells = [m.concreteWarm, m.concreteSandstone, m.concreteTerracotta, m.concreteMid];
+  const industrialShells = [m.concreteBrick, m.concreteRust, m.concreteMid];
+  const techGlassChoices = [m.glassTechTeal, m.glassTechCobalt, m.glassTechBronze];
+
   const shellMat =
     style === 'tech'
       ? m.concreteDark
       : style === 'civic'
         ? m.concreteLight
         : style === 'old_rona'
-          ? m.concreteWarm
-          : m.concreteMid;
+          ? oldRonaShells[Math.abs(seed) % oldRonaShells.length]
+          : style === 'industrial'
+            ? industrialShells[Math.abs(seed) % industrialShells.length]
+            : silkShells[Math.abs(seed) % silkShells.length];
   const glassMat =
     style === 'tech'
-      ? m.glassTech
+      ? techGlassChoices[Math.abs(seed) % techGlassChoices.length]
       : style === 'civic'
         ? m.glassCivic
         : style === 'old_rona'
@@ -217,7 +276,7 @@ export function createArchitecturalBuilding(
             : m.neonAmber
         : m.neonAmber;
   const awningMats = [m.awningCyan, m.awningAmber, m.awningMagenta, m.awningSlate];
-  const awningMat = style === 'civic' || style === 'industrial' ? m.awningSlate : awningMats[seed % awningMats.length];
+  const awningMat = style === 'civic' || style === 'industrial' ? m.awningSlate : awningMats[Math.abs(seed) % awningMats.length];
 
   // 1. GROUND-FLOOR PODIUM & RETAIL STOREFRONT (0 -> podiumH)
   const podiumH = style === 'old_rona' ? 3.8 : style === 'industrial' ? 4.4 : 5.0;

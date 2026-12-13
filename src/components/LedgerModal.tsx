@@ -10,6 +10,7 @@ interface LedgerModalProps {
   rep: number;
   trace: number;
   territoryCount: number;
+  alignment?: number;
 }
 
 export const LedgerModal: React.FC<LedgerModalProps> = ({
@@ -20,6 +21,7 @@ export const LedgerModal: React.FC<LedgerModalProps> = ({
   rep,
   trace,
   territoryCount,
+  alignment = -15,
 }) => {
   if (!open) return null;
 
@@ -91,24 +93,41 @@ export const LedgerModal: React.FC<LedgerModalProps> = ({
                 className="p-4 rounded-lg bg-slate-900/90 border border-slate-800 space-y-1.5"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <div className="text-sm font-semibold text-white">
-                    {entry.markName}, {entry.markAge} · <span className="text-slate-400 font-normal">{entry.occupation}</span>
+                  <div className="text-sm font-semibold text-white flex flex-wrap items-center gap-2">
+                    <span>
+                      {entry.markName}, {entry.markAge} · <span className="text-slate-400 font-normal">{entry.occupation}</span>
+                    </span>
+                    {entry.moralCategory && (
+                      <span
+                        className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
+                          entry.moralCategory === 'corrupt'
+                            ? 'bg-amber-950/60 border-amber-500/40 text-amber-300'
+                            : 'bg-sky-950/60 border-sky-500/40 text-sky-300'
+                        }`}
+                      >
+                        {entry.moralCategory === 'corrupt' ? 'Corrupt Profiteer' : 'Sympathetic Civilian'}
+                      </span>
+                    )}
                   </div>
                   <div className="text-xs font-mono tabular-nums">
                     <span
                       className={
-                        entry.outcome === 'HOOKED'
-                          ? 'text-emerald-400 font-semibold'
-                          : entry.outcome === 'REPORTED'
-                            ? 'text-rose-400 font-semibold'
-                            : 'text-amber-300 font-semibold'
+                        entry.outcome === 'SPARED'
+                          ? 'text-cyan-300 font-semibold'
+                          : entry.outcome === 'HOOKED'
+                            ? 'text-emerald-400 font-semibold'
+                            : entry.outcome === 'REPORTED'
+                              ? 'text-rose-400 font-semibold'
+                              : 'text-amber-300 font-semibold'
                       }
                     >
-                      {entry.outcome === 'HOOKED'
-                        ? `Lost ₹${entry.cashDelta.toLocaleString('en-IN')}`
-                        : entry.outcome === 'REPORTED'
-                          ? 'Reported to 1930'
-                          : 'Verified & Hung Up'}
+                      {entry.outcome === 'SPARED'
+                        ? 'Spared (+12 Robin Hood)'
+                        : entry.outcome === 'HOOKED'
+                          ? `Lost ₹${entry.cashDelta.toLocaleString('en-IN')}`
+                          : entry.outcome === 'REPORTED'
+                            ? 'Reported to 1930'
+                            : 'Verified & Hung Up'}
                     </span>
                     <span className="text-slate-500 ml-2">{entry.timestamp}</span>
                   </div>
@@ -124,8 +143,13 @@ export const LedgerModal: React.FC<LedgerModalProps> = ({
           )}
         </div>
 
-        <div className="px-6 py-3 border-t border-white/15 bg-white/4 flex items-center justify-between text-xs text-white/60 tabular-nums">
-          <span>Total extracted across calls: ₹{totalTaken.toLocaleString('en-IN')}</span>
+        <div className="px-6 py-3 border-t border-white/15 bg-white/4 flex flex-wrap items-center justify-between gap-2 text-xs text-white/60 tabular-nums">
+          <span>
+            Total extracted: ₹{totalTaken.toLocaleString('en-IN')} · Alignment:{' '}
+            <strong className={alignment > 25 ? 'text-amber-300' : alignment < -25 ? 'text-rose-300' : 'text-cyan-300'}>
+              {alignment >= 0 ? `+${alignment}` : alignment}
+            </strong>
+          </span>
           <span>Real fraud harms real people · Report at 1930 / cybercrime.gov.in</span>
         </div>
       </div>

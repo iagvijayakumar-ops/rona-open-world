@@ -10,6 +10,7 @@ import {
 } from '../src/game/saveManager';
 import { DEFAULT_GAME_SETTINGS } from '../src/data/gameData';
 import { DEFAULT_VEHICLE_MODS } from '../src/game/jobSystem';
+import { INITIAL_CAMPAIGN_STATE } from '../src/game/campaignState';
 
 function createMemoryStorage(): StorageLike & { dump: () => Record<string, string> } {
   const map = new Map<string, string>();
@@ -53,6 +54,13 @@ test('writeSavedGame and loadSavedGame roundtrip all campaign and upgrade fields
       vehicleMods: { ...DEFAULT_VEHICLE_MODS, suspensionLevel: 2, paintHex: '#22d3ee' },
       unlockedEvidenceIds: ['ev_pump_log', 'ev_escrow_wire'],
       floodStage: 3,
+      campaignState: {
+        ...INITIAL_CAMPAIGN_STATE,
+        moralBranch: 'robin_hood',
+        vaultCodeRevealed: true,
+        vaultOpened: true,
+        clinicsRestored: 2,
+      },
     },
     storage
   );
@@ -66,6 +74,8 @@ test('writeSavedGame and loadSavedGame roundtrip all campaign and upgrade fields
   assert.equal(loaded.vehicleMods.suspensionLevel, 2);
   assert.equal(loaded.floodStage, 3);
   assert.equal(loaded.missionCheckpoints.M04, 'entered_apex');
+  assert.equal(loaded.campaignState?.moralBranch, 'robin_hood');
+  assert.equal(loaded.campaignState?.clinicsRestored, 2);
 });
 
 test('migrates legacy v2 save with balanced graphicsQuality and clamps out-of-range fields', () => {
@@ -94,7 +104,7 @@ test('migrates legacy v2 save with balanced graphicsQuality and clamps out-of-ra
   assert.equal(diag.data.cash, 0);
   assert.equal(diag.data.rep, 10);
   assert.equal(diag.data.trace, 100);
-  assert.equal(diag.data.missionIdx, 7);
+  assert.equal(diag.data.missionIdx, 9);
   assert.deepEqual(diag.data.completedMissions, ['M01']);
   assert.equal(diag.data.settings.graphicsQuality, 'medium');
   assert.equal(diag.data.settings.mouseSensitivity, 2.2);

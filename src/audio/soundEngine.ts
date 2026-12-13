@@ -139,23 +139,6 @@ export const RADIO_STATIONS: RadioStationDef[] = [
     leadWave: 'sine',
     ambientOnly: true,
   },
-  {
-    id: 'ronapop',
-    name: 'Rona Pop FM',
-    freq: '101.5',
-    genre: 'Cyber Electro-Pop',
-    bpm: 124,
-    bassNotes: [65.41, 65.41, 98.0, 98.0, 82.41, 82.41, 73.42, 98.0],
-    leadNotes: [523.25, 0, 587.33, 659.25, 587.33, 523.25, 493.88, 392.0, 523.25, 659.25, 783.99, 659.25, 587.33, 523.25, 440.0, 493.88],
-    padChords: [
-      [261.63, 329.63, 392.0, 493.88],
-      [196.0, 246.94, 293.66, 392.0],
-      [220.0, 261.63, 329.63, 440.0],
-      [174.61, 220.0, 261.63, 349.23],
-    ],
-    bassWave: 'sawtooth',
-    leadWave: 'triangle',
-  },
 ];
 
 export interface RadioState {
@@ -369,9 +352,9 @@ class SoundEngine {
       citySrc.loop = true;
       const cityFilter = this.ctx.createBiquadFilter();
       cityFilter.type = 'lowpass';
-      cityFilter.frequency.value = 340;
+      cityFilter.frequency.value = 190;
       this.cityHumGain = this.ctx.createGain();
-      this.cityHumGain.gain.value = 0.095;
+      this.cityHumGain.gain.value = 0.04;
       citySrc.connect(cityFilter);
       cityFilter.connect(this.cityHumGain);
       this.cityHumGain.connect(this.compressor);
@@ -791,7 +774,7 @@ class SoundEngine {
     if (!this.initialized || !this.ctx || !this.rainGain || !this.cityHumGain) return;
     const now = this.ctx.currentTime;
     this.rainGain.gain.setTargetAtTime(rainActive ? (indoor ? 0.035 : 0.11) : 0, now, 0.28);
-    this.cityHumGain.gain.setTargetAtTime(indoor ? 0.025 : 0.11, now, 0.28);
+    this.cityHumGain.gain.setTargetAtTime(indoor ? 0.015 : 0.055, now, 0.28);
   }
 
   playCollision(intensity: number, metallic = true) {

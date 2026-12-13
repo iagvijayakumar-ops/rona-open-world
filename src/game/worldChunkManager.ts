@@ -21,30 +21,12 @@ export interface ChunkBuildingCollider {
   height: number;
 }
 
-interface FloodTreeRef {
-  mesh: THREE.Object3D;
-  baseX: number;
-  baseZ: number;
-  baseRotY: number;
-  phase: number;
-  driftDir: number;
-}
-
-interface FloodBuildingRef {
-  mesh: THREE.Object3D;
-  baseY: number;
-  tiltSign: number;
-  phase: number;
-}
-
 interface ActiveChunk {
   key: string;
   cx: number;
   cz: number;
   group: THREE.Group;
   colliders: ChunkBuildingCollider[];
-  floodTrees: FloodTreeRef[];
-  floodBuildings: FloodBuildingRef[];
 }
 
 function hash2D(cx: number, cz: number, salt = 0): number {
@@ -54,9 +36,28 @@ function hash2D(cx: number, cz: number, salt = 0): number {
   return (n ^ (n >>> 16)) >>> 0;
 }
 
-export type ProceduralDistrictTheme = 'tech' | 'silk' | 'civic' | 'old_rona' | 'industrial';
+export type ProceduralDistrictTheme =
+  | 'tech'
+  | 'silk'
+  | 'civic'
+  | 'old_rona'
+  | 'industrial'
+  | 'shady_ward'
+  | 'countryside';
 
 export function getInfiniteDistrictInfo(x: number, z: number): { name: string; theme: ProceduralDistrictTheme } {
+  // Connected Karnataka Countryside & Flood Control Dam corridor south of Old Rona
+  if (z >= 205 && x <= -55) {
+    if (z >= 335) return { name: 'Rona Flood Control Dam', theme: 'countryside' };
+    if (z >= 265) return { name: 'Karnataka Paddy Belt', theme: 'countryside' };
+    return { name: 'Rona Outskirts', theme: 'countryside' };
+  }
+
+  // Shady Ward industrial alleys southeast of Dockside (Vault #04)
+  if (x >= 165 && z >= 160 && x <= 260 && z <= 250) {
+    return { name: 'Shady Ward', theme: 'shady_ward' };
+  }
+
   // Core 5 iconic RONA districts within [-190, 190]
   if (Math.abs(x) <= 190 && Math.abs(z) <= 190) {
     if (Math.abs(x) < 75 && Math.abs(z) < 75) return { name: 'Silk Grid', theme: 'silk' };
@@ -80,7 +81,7 @@ export function getInfiniteDistrictInfo(x: number, z: number): { name: string; t
   }
   if (x >= 180 && z > 0) {
     return h % 2 === 0
-      ? { name: 'Dockside Harbor Grid', theme: 'industrial' }
+      ? { name: 'Shady Ward Annex', theme: 'shady_ward' }
       : { name: 'East Canal Logistics', theme: 'industrial' };
   }
   if (x <= -180 && z <= 0) {
@@ -178,14 +179,11 @@ export class WorldChunkManager {
     this.roadMat = new THREE.MeshStandardMaterial({
       map: textures.asphalt,
       roughnessMap: textures.asphaltRoughness,
-      bumpMap: textures.asphaltBump,
-      bumpScale: 0.03,
       emissive: new THREE.Color(0xffffff),
       emissiveMap: textures.asphaltEmissive,
-      emissiveIntensity: 0.14,
+      emissiveIntensity: 0.22,
       roughness: 0.92,
-      metalness: 0.25,
-      envMapIntensity: 1.25,
+      metalness: 0.22,
     });
 
     this.billboardMats = textures.billboards.map(
@@ -394,8 +392,6 @@ export class WorldChunkManager {
   private buildChunk(cx: number, cz: number): ActiveChunk {
     const group = new THREE.Group();
     const colliders: ChunkBuildingCollider[] = [];
-    const floodTrees: FloodTreeRef[] = [];
-    const floodBuildings: FloodBuildingRef[] = [];
     const baseX = cx * CHUNK_SIZE;
     const baseZ = cz * CHUNK_SIZE;
     group.position.set(baseX, 0, baseZ);
@@ -428,6 +424,42 @@ export class WorldChunkManager {
 
     // 4 city blocks per 120m chunk: local (-30,-30), (+30,-30), (-30,+30), (+30,+30)
     const { theme } = getInfiniteDistrictInfo(baseX, baseZ);
+
+    // Rural Karnataka Countryside chunks render lush green grass/paddy terrain & sparse farmhouses (no urban skyscrapers!)
+    if (theme === 'countryside') {
+      const ruralGround = new THREE.Mesh(
+        this.chunkGroundGeo,
+        new THREE.MeshStandardMaterial({ color: 0x2c6e31, roughness: 0.94, metalness: 0.02 })
+      );
+      ruralGround.rotation.x = -Math.PI / 2;
+      ruralGround.position.y = 0.042;
+      ruralGround.receiveShadow = true;
+      group.add(ruralGround);
+
+      // Keep the Dam corridor clear around (-180, 368) and add small village cottages on outer blocks
+      const ruralSeed = hash2D(cx, cz, 91);
+      if (Math.abs(baseX - -180) > 40 || baseZ < 320) {
+        const cottage = createArchitecturalBuilding('old_rona', 9, 8, 7.5, this.textures, ruralSeed % 17, true);
+        cottage.position.set(34, 0, -28);
+        cottage.rotation.y = ((ruralSeed % 4) * Math.PI) / 2;
+        group.add(cottage);
+        colliders.push({
+          minX: baseX + 34 - 4.8,
+          maxX: baseX + 34 + 4.8,
+          minZ: baseZ - 28 - 4.4,
+          maxZ: baseZ - 28 + 4.4,
+          height: 8,
+        });
+      }
+      return {
+        key: `${cx},${cz}`,
+        cx,
+        cz,
+        group,
+        colliders,
+      };
+    }
+
     const blockOffsets: [number, number][] = [
       [-30, -30],
       [30, -30],
@@ -436,6 +468,9 @@ export class WorldChunkManager {
     ];
 
     blockOffsets.forEach(([ox, oz], bIdx) => {
+      // Keep Shady Ward Warehouse #04 courtyard clear around (188, 184)
+      if (Math.hypot(baseX + ox - 188, baseZ + oz - 184) < 26) return;
+
       const seed = hash2D(cx * 2 + (ox > 0 ? 1 : 0), cz * 2 + (oz > 0 ? 1 : 0), bIdx + 3);
       const rot = ((seed % 4) * Math.PI) / 2;
 
@@ -447,24 +482,24 @@ export class WorldChunkManager {
         style = 'tech';
         const s = 16 + (seed % 4) * 2.6;
         halfFootprint = s * 0.65;
-        approxHeight = 36 + (seed % 4) * 9;
+        approxHeight = 42 + (seed % 5) * 14; // up to 98m–112m glass towers
       } else if (theme === 'civic') {
         style = 'civic';
         halfFootprint = 12.5;
-        approxHeight = 22 + (seed % 3) * 4;
-      } else if (theme === 'industrial') {
+        approxHeight = 22 + (seed % 3) * 5;
+      } else if (theme === 'industrial' || theme === 'shady_ward') {
         style = 'industrial';
-        halfFootprint = 13.0;
-        approxHeight = 14 + (seed % 3) * 3;
+        halfFootprint = 12.6;
+        approxHeight = 13 + (seed % 3) * 4;
       } else if (theme === 'old_rona') {
         style = 'old_rona';
         halfFootprint = 9.8;
-        approxHeight = 11 + (seed % 3) * 3;
+        approxHeight = 12 + (seed % 3) * 3;
       } else {
         const useSky = seed % 3 === 0;
         style = useSky ? 'tech' : 'silk';
         halfFootprint = 11.5;
-        approxHeight = useSky ? 36 + (seed % 3) * 6 : 22 + (seed % 4) * 3;
+        approxHeight = useSky ? 38 + (seed % 4) * 9 : 20 + (seed % 4) * 4;
       }
 
       const building = createArchitecturalBuilding(
@@ -479,15 +514,6 @@ export class WorldChunkManager {
       building.position.set(ox, 0, oz);
       building.rotation.y = rot;
       group.add(building);
-
-      if ((theme === 'industrial' || theme === 'old_rona') && seed % 2 === 0) {
-        floodBuildings.push({
-          mesh: building,
-          baseY: 0,
-          tiltSign: seed % 4 < 2 ? 1 : -1,
-          phase: (seed % 7) * 0.7,
-        });
-      }
 
       colliders.push({
         minX: baseX + ox - halfFootprint,
@@ -550,49 +576,13 @@ export class WorldChunkManager {
     }
 
     if (this.bank) {
-      const treeSpots: [number, number][] = [
-        [10.5, -22],
-        [-10.5, 22],
-        [10.5, 42],
-        [-10.5, -42],
-        [46, 10.5],
-        [-46, -10.5],
-      ];
-      const isLowLyingTheme = theme === 'industrial' || theme === 'old_rona';
-      treeSpots.forEach(([tx, tz], tIdx) => {
-        const tSeed = (cSeed + tIdx * 17) >>> 0;
-        const tKey = this.treeKeys[tSeed % this.treeKeys.length];
-        const tree = cloneCyberpunkFoliage(
-          this.bank!.nature[tKey],
-          5.4 + (tSeed % 3) * 1.0,
-          this.textures,
-          false,
-          tSeed % 9
-        );
-        if (tree) {
-          const rotY = (tSeed % 6) * 0.9;
-          tree.position.set(tx, 0, tz);
-          tree.rotation.y = rotY;
-          group.add(tree);
-          colliders.push({
-            minX: baseX + tx - 0.78,
-            maxX: baseX + tx + 0.78,
-            minZ: baseZ + tz - 0.78,
-            maxZ: baseZ + tz + 0.78,
-            height: 4.5,
-          });
-          if (isLowLyingTheme || tIdx % 2 === 0) {
-            floodTrees.push({
-              mesh: tree,
-              baseX: tx,
-              baseZ: tz,
-              baseRotY: rotY,
-              phase: (tSeed % 11) * 0.57,
-              driftDir: tSeed % 2 === 0 ? 1 : -1,
-            });
-          }
-        }
-      });
+      const tKey = this.treeKeys[cSeed % this.treeKeys.length];
+      const tree = cloneCyberpunkFoliage(this.bank.nature[tKey], 5.6 + (cSeed % 3) * 0.9, this.textures, false, cSeed % 9);
+      if (tree) {
+        tree.position.set(10.5, 0, -22);
+        tree.rotation.y = (cSeed % 6) * 0.9;
+        group.add(tree);
+      }
     }
 
     return {
@@ -601,42 +591,7 @@ export class WorldChunkManager {
       cz,
       group,
       colliders,
-      floodTrees,
-      floodBuildings,
     };
-  }
-
-  public updateFloodEffects(floodActive: boolean, floodDepthM: number, elapsedSec: number) {
-    const submerged = floodActive && floodDepthM > 0.45;
-    for (const chunk of this.activeChunks.values()) {
-      for (let i = 0; i < chunk.floodTrees.length; i++) {
-        const ft = chunk.floodTrees[i];
-        if (submerged) {
-          ft.mesh.rotation.z = 1.28 * ft.driftDir + Math.sin(elapsedSec * 1.3 + ft.phase) * 0.12;
-          ft.mesh.rotation.x = Math.cos(elapsedSec * 1.1 + ft.phase) * 0.16;
-          ft.mesh.rotation.y = ft.baseRotY + elapsedSec * 0.18 * ft.driftDir;
-          ft.mesh.position.y = floodDepthM - 0.18 + Math.sin(elapsedSec * 1.9 + ft.phase) * 0.1;
-          ft.mesh.position.x = ft.baseX + Math.sin(elapsedSec * 0.25 + ft.phase) * 3.2 * ft.driftDir;
-          ft.mesh.position.z = ft.baseZ + Math.cos(elapsedSec * 0.22 + ft.phase) * 2.4;
-        } else if (ft.mesh.rotation.z !== 0 || ft.mesh.position.y !== 0) {
-          ft.mesh.rotation.set(0, ft.baseRotY, 0);
-          ft.mesh.position.set(ft.baseX, 0, ft.baseZ);
-        }
-      }
-
-      for (let i = 0; i < chunk.floodBuildings.length; i++) {
-        const fb = chunk.floodBuildings[i];
-        if (submerged) {
-          fb.mesh.position.y = -0.65 - (fb.phase % 0.45);
-          fb.mesh.rotation.z = fb.tiltSign * 0.085;
-          fb.mesh.rotation.x = 0.045 * fb.tiltSign;
-        } else if (fb.mesh.position.y !== fb.baseY) {
-          fb.mesh.position.y = fb.baseY;
-          fb.mesh.rotation.z = 0;
-          fb.mesh.rotation.x = 0;
-        }
-      }
-    }
   }
 
   public dispose() {
@@ -744,10 +699,7 @@ export type ExtraInteriorId =
   | 'MAYORS_OFFICE'
   | 'TREASURY'
   | 'POLICE_HQ'
-  | 'GARAGE'
-  | 'BAR_COPPER_STILL'
-  | 'BAR_CYBER_TODDY'
-  | 'BAR_VELVET_VAULT';
+  | 'GARAGE';
 
 export interface ExtraInteriorConfig {
   id: ExtraInteriorId;
@@ -870,51 +822,6 @@ export const EXTRA_INTERIOR_CONFIGS: ExtraInteriorConfig[] = [
     hotspotId: 'garage_terminal',
     hotspotLabel: 'Open Vehicle Garage & Street Delivery',
     roomTitle: 'UNDERGROUND MOD GARAGE',
-  },
-  {
-    id: 'BAR_COPPER_STILL',
-    origin: new THREE.Vector3(114, 82, -108),
-    doorPos: new THREE.Vector3(108, 0, -102),
-    exitPos: new THREE.Vector3(104, 0, -102),
-    doorLabel: 'Enter The Copper Still (Speakeasy Bar)',
-    ringColor: 0xf59e0b,
-    floorColor: 0x241811,
-    wallColor: 0x332018,
-    accentColor: 0xfbbf24,
-    lightColor: 0xfde68a,
-    hotspotId: 'bar_counter_copper',
-    hotspotLabel: 'Order Drinks at Bar Counter (Ginger Fizz / Blackout Toddy)',
-    roomTitle: 'THE COPPER STILL · SPEAKEASY',
-  },
-  {
-    id: 'BAR_CYBER_TODDY',
-    origin: new THREE.Vector3(30, 82, 54),
-    doorPos: new THREE.Vector3(24, 0, 48),
-    exitPos: new THREE.Vector3(20, 0, 48),
-    doorLabel: 'Enter Cyber-Toddy Lounge (Neon Bar)',
-    ringColor: 0xec4899,
-    floorColor: 0x1b1226,
-    wallColor: 0x261838,
-    accentColor: 0xf472b6,
-    lightColor: 0xfbcfe8,
-    hotspotId: 'bar_counter_cyber',
-    hotspotLabel: 'Order Drinks at Bar Counter (Ginger Fizz / Blackout Toddy)',
-    roomTitle: 'CYBER-TODDY LOUNGE',
-  },
-  {
-    id: 'BAR_VELVET_VAULT',
-    origin: new THREE.Vector3(-114, 82, 84),
-    doorPos: new THREE.Vector3(-108, 0, 78),
-    exitPos: new THREE.Vector3(-104, 0, 78),
-    doorLabel: 'Enter Velvet Vault (Old Rona Bar)',
-    ringColor: 0xa855f7,
-    floorColor: 0x1e1324,
-    wallColor: 0x2c1b36,
-    accentColor: 0xc084fc,
-    lightColor: 0xe9d5ff,
-    hotspotId: 'bar_counter_velvet',
-    hotspotLabel: 'Order Drinks at Bar Counter (Ginger Fizz / Blackout Toddy)',
-    roomTitle: 'VELVET VAULT SPEAKEASY',
   },
 ];
 

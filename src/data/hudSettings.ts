@@ -7,6 +7,7 @@ export interface HudSettings {
   // Visual sliders
   scale: number; // 0.78 - 1.22
   opacity: number; // 0.4 - 1.0
+  storyStripOpacity: number; // 0.35 - 0.95
   textSize: number; // 0.85 - 1.22
   glassIntensity: number; // 0.45 - 1.55
   magnificationIntensity: number; // 0.0 - 1.8
@@ -26,6 +27,7 @@ export interface HudSettings {
     health: boolean;
     stamina: boolean;
     vehicleStatus: boolean;
+    alignment: boolean;
   };
 
   // Section 2: Mission Info
@@ -36,6 +38,7 @@ export interface HudSettings {
     timer: boolean;
     rewards: boolean;
     jobNotifications: boolean;
+    storyStrip: boolean;
   };
 
   // Section 3: Navigation
@@ -86,6 +89,7 @@ export const DEFAULT_MINIMAL_HUD: HudSettings = {
   hudHidden: false,
   scale: 1.0,
   opacity: 0.96,
+  storyStripOpacity: 0.72,
   textSize: 1.0,
   glassIntensity: 1.0,
   magnificationIntensity: 1.0,
@@ -101,6 +105,7 @@ export const DEFAULT_MINIMAL_HUD: HudSettings = {
     health: false,
     stamina: false,
     vehicleStatus: false,
+    alignment: true,
   },
   missionInfo: {
     objective: true,
@@ -109,6 +114,7 @@ export const DEFAULT_MINIMAL_HUD: HudSettings = {
     timer: true,
     rewards: false,
     jobNotifications: true,
+    storyStrip: true,
   },
   navigation: {
     circularRadar: true,
@@ -153,6 +159,7 @@ export function createHudPreset(
   const visual = {
     scale: base.scale,
     opacity: base.opacity,
+    storyStripOpacity: base.storyStripOpacity ?? 0.72,
     textSize: base.textSize,
     glassIntensity: base.glassIntensity,
     magnificationIntensity: base.magnificationIntensity,
@@ -173,6 +180,7 @@ export function createHudPreset(
       playerInfo: {
         district: true,
         cash: false,
+        alignment: false,
         wanted: true,
         heat: false,
         trace: false,
@@ -183,6 +191,7 @@ export function createHudPreset(
       },
       missionInfo: {
         objective: true,
+        storyStrip: true,
         progress: false,
         distance: true,
         timer: true,
@@ -234,6 +243,7 @@ export function createHudPreset(
       playerInfo: {
         district: true,
         cash: true,
+        alignment: true,
         wanted: true,
         heat: true,
         trace: true,
@@ -244,6 +254,7 @@ export function createHudPreset(
       },
       missionInfo: {
         objective: true,
+        storyStrip: true,
         progress: true,
         distance: true,
         timer: true,
@@ -295,6 +306,7 @@ export function createHudPreset(
     playerInfo: {
       district: true,
       cash: true,
+      alignment: true,
       wanted: true,
       heat: true,
       trace: true,
@@ -305,6 +317,7 @@ export function createHudPreset(
     },
     missionInfo: {
       objective: true,
+      storyStrip: true,
       progress: true,
       distance: true,
       timer: true,

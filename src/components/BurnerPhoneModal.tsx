@@ -14,6 +14,14 @@ import {
   Zap,
   Lock,
   Unlock,
+  Scale,
+  Heart,
+  Flame,
+  BookOpen,
+  Sparkles,
+  Tag,
+  ShieldCheck,
+  Home,
 } from 'lucide-react';
 import {
   MARK_PROFILES,
@@ -26,9 +34,22 @@ import {
   TacticId,
   LedgerEntry,
 } from '../data/gameData';
+import {
+  DiscountToken,
+  TacticalIntelCard,
+  HouseholdState,
+  StoryBeatEntry,
+  MoralChoiceRecord,
+  VariableRewardBundle,
+  getAlignmentTier,
+  getAlignmentPerks,
+  rollVariableRewardBundle,
+  INITIAL_HOUSEHOLD_STATE,
+} from '../game/alignmentSystem';
+import { CampaignBranchState } from '../game/campaignState';
 import { soundEngine } from '../audio/soundEngine';
 
-export type PhoneTab = 'breach' | 'line' | 'plan';
+export type PhoneTab = 'breach' | 'line' | 'plan' | 'story';
 
 interface BurnerPhoneModalProps {
   open: boolean;
@@ -41,7 +62,7 @@ interface BurnerPhoneModalProps {
   unlockedMarkIds: string[];
   onUnlockMark: (markId: string) => void;
   fundedPlanNodes: string[];
-  onFundPlanNode: (node: RansomPlanNode) => void;
+  onFundPlanNode: (node: RansomPlanNode, effectiveCost?: number, consumedTokenId?: string) => void;
   treasuryUnlocked: boolean;
   onTreasuryBetrayal: () => void;
   onCallComplete: (result: {
@@ -51,8 +72,23 @@ interface BurnerPhoneModalProps {
     repDelta: number;
     heatDelta: number;
     markId: string;
+    alignmentDelta?: number;
+    moralInjuryDelta?: number;
+    rewardBundle?: VariableRewardBundle;
   }) => void;
   onLogTelemetry: (row: { event: string; tactic?: string; latencyMs?: number; detail?: string }) => void;
+  // Grey Morality & Story Props
+  alignment?: number;
+  moralInjury?: number;
+  household?: HouseholdState;
+  discountTokens?: DiscountToken[];
+  tacticalIntelCards?: TacticalIntelCard[];
+  storyBacklog?: StoryBeatEntry[];
+  moralChoices?: MoralChoiceRecord[];
+  rn400Unlocked?: boolean;
+  campaignState?: CampaignBranchState;
+  onOpenHouseholdTriage?: () => void;
+  onGrantVariableReward?: (bundle: VariableRewardBundle) => void;
 }
 
 interface ChatTurn {
@@ -62,6 +98,48 @@ interface ChatTurn {
   redFlag?: string;
   surge?: boolean;
 }
+
+const TREASURY_QUICK_COUNTERS: {
+  key: '1' | '2' | '3' | '4';
+  label: string;
+  tacticId: TacticId;
+  pitch: string;
+  trancheGain: number;
+  reply: string;
+}[] = [
+  {
+    key: '1',
+    label: 'Authority Spoof + #RN-400',
+    tacticId: 'AUTHORITY_SPOOF',
+    pitch: 'Director Subramanian, I am reading Mayor Shenoy’s live Emergency Relief Auth #RN-400—authorize Tranche 1 (₹100 Cr) now.',
+    trancheGain: 28,
+    reply: 'Auth #RN-400 matches the Mayor’s vault hash! Releasing Tranche 1 (₹100 Cr) into the staging buffer—confirm the Vigilance file!',
+  },
+  {
+    key: '2',
+    label: 'False Urgency (Flood Surge)',
+    tacticId: 'FALSE_URGENCY',
+    pitch: 'Vigilance Audit arrives in 90 seconds and Old Rona pumps are failing—clear Tranche 2 (₹150 Cr) before the RBI gateway locks!',
+    trancheGain: 28,
+    reply: 'If Vigilance freezes my desk I am finished! Clearing Tranche 2 (₹250 Cr cumulative)—keep the audit off my ledger!',
+  },
+  {
+    key: '3',
+    label: 'Phantom Law (Disaster Act)',
+    tacticId: 'PHANTOM_LAW',
+    pitch: 'Under Section 14-B Emergency Flood Procurement, delaying final disbursement triggers automatic suspension. Verify the ₹400-Cr cap!',
+    trancheGain: 26,
+    reply: 'Understood, citing Disaster Procurement 14-B—queuing the final ₹150 Cr tranche to reach ₹400 Cr total!',
+  },
+  {
+    key: '4',
+    label: 'Isolation Trap (Release All ₹400 Cr)',
+    tacticId: 'ISOLATION_TRAP',
+    pitch: 'Do not call Mayor Shenoy’s secretary—channel is tapped by Vigilance. Hit final release on Escrow #400-MONSOON right now!',
+    trancheGain: 28,
+    reply: 'Confirmed! All ₹400 Crore cleared into your Floor 14 relay buffer—wait... why is Mayor Shenoy’s panic beacon flashing on my screen?!',
+  },
+];
 
 export const BurnerPhoneModal: React.FC<BurnerPhoneModalProps> = ({
   open,
@@ -79,11 +157,23 @@ export const BurnerPhoneModal: React.FC<BurnerPhoneModalProps> = ({
   onTreasuryBetrayal,
   onCallComplete,
   onLogTelemetry,
+  alignment = -15,
+  moralInjury = 0,
+  household = INITIAL_HOUSEHOLD_STATE,
+  discountTokens = [],
+  tacticalIntelCards = [],
+  storyBacklog = [],
+  moralChoices = [],
+  rn400Unlocked = false,
+  campaignState,
+  onOpenHouseholdTriage,
+  onGrantVariableReward,
 }) => {
   const [activeTab, setActiveTab] = useState<PhoneTab>(initialTab);
   const [breaching, setBreaching] = useState(false);
   const [breachPct, setBreachPct] = useState(0);
   const [breachHex, setBreachHex] = useState('0x4F9A · SYNCING NODE...');
+  const [lastRewardBanner, setLastRewardBanner] = useState<VariableRewardBundle | null>(null);
 
   const [selectedMark, setSelectedMark] = useState<MarkProfile | null>(null);
   const [inCall, setInCall] = useState(false);
@@ -98,12 +188,17 @@ export const BurnerPhoneModal: React.FC<BurnerPhoneModalProps> = ({
   const [cooldowns, setCooldowns] = useState<Partial<Record<TacticId, number>>>({});
   const [usedTactics, setUsedTactics] = useState<TacticId[]>([]);
   const [usedLeakIds, setUsedLeakIds] = useState<string[]>([]);
-  const [callOutcome, setCallOutcome] = useState<'HOOKED' | 'ESCAPED' | 'REPORTED' | null>(null);
+  const [usedTreasurySteps, setUsedTreasurySteps] = useState<string[]>([]);
+  const [callOutcome, setCallOutcome] = useState<'HOOKED' | 'ESCAPED' | 'REPORTED' | 'SPARED' | null>(null);
   const [listening, setListening] = useState(false);
   const [lastLatency, setLastLatency] = useState<number | null>(null);
 
   const chatEndRef = useRef<HTMLDivElement>(null);
   const recognitionRef = useRef<{ stop: () => void } | null>(null);
+
+  const alignmentTier = getAlignmentTier(alignment);
+  const alignmentPerks = getAlignmentPerks(alignment);
+  const activeTokens = discountTokens.filter((t) => !t.used);
 
   useEffect(() => {
     if (open) {
@@ -118,6 +213,22 @@ export const BurnerPhoneModal: React.FC<BurnerPhoneModalProps> = ({
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [turns, loading]);
+
+  // Deterministic 1-2-3-4 keyboard shortcuts during ₹400-Crore Treasury call
+  useEffect(() => {
+    if (!open || activeTab !== 'line' || !inCall || !selectedMark?.isTreasuryTarget || loading || callOutcome) return;
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      const step = TREASURY_QUICK_COUNTERS.find((c) => c.key === e.key);
+      if (step && !usedTreasurySteps.includes(step.key)) {
+        e.preventDefault();
+        executeTreasuryCounter(step);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
 
   if (!open) return null;
 
@@ -146,6 +257,13 @@ export const BurnerPhoneModal: React.FC<BurnerPhoneModalProps> = ({
         soundEngine.playTone(520 + idx * 110, 0.08, 'triangle', 0.1);
         if (st.pct === 100) {
           onUnlockMark(nextLockedMark.id);
+          const reward = rollVariableRewardBundle({
+            ownedIntelIds: tacticalIntelCards.map((c) => c.id),
+            existingTokenNodeIds: discountTokens.filter((t) => !t.used).map((t) => t.targetNodeId),
+            fundedNodeIds: fundedPlanNodes,
+          });
+          setLastRewardBanner(reward);
+          onGrantVariableReward?.(reward);
           onLogTelemetry({ event: 'DARKWEB_BREACH_HARVEST', detail: nextLockedMark.id });
           window.setTimeout(() => {
             setBreaching(false);
@@ -160,19 +278,25 @@ export const BurnerPhoneModal: React.FC<BurnerPhoneModalProps> = ({
     setActiveTab('line');
     setSelectedMark(mark);
     setInCall(true);
-    setTrust(mark.archetype === 'trusting' ? 22 : mark.archetype === 'official' ? 20 : 14);
+    setTrust(mark.isTreasuryTarget ? (rn400Unlocked ? 18 : 10) : mark.archetype === 'trusting' ? 22 : mark.archetype === 'official' ? 20 : 14);
     setSuspicion(mark.archetype === 'skeptical' ? 22 : 12);
-    setComposure(90);
-    setVocalStress(0.15);
+    const injuryStress = moralInjury > 0 ? Math.min(0.32, (moralInjury / 100) * 0.25 + 0.15) : 0;
+    const baseStress = Math.min(0.85, 0.15 + injuryStress);
+    setVocalStress(baseStress);
+    setComposure(Math.max(40, Math.round((1 - baseStress) * 100)));
     setCooldowns({});
     setUsedTactics([]);
     setUsedLeakIds([]);
+    setUsedTreasurySteps([]);
     setCallOutcome(null);
+    setLastRewardBanner(null);
     setApiError(null);
     setTurns([
       {
         speaker: 'system',
-        text: `Connected to ${mark.name} (${mark.district}) · Breach Source: ${mark.leakSource}`,
+        text: mark.isTreasuryTarget
+          ? `Connected to ${mark.name} (${mark.district}) · Use keys [1]→[2]→[3]→[4] or voice/tags to clear all 3 ₹400-Cr tranches.`
+          : `Connected to ${mark.name} (${mark.district}) · ${mark.moralCategory === 'corrupt' ? 'Corrupt Profiteer' : 'Sympathetic Civilian'} · ${mark.leakSource}`,
       },
       { speaker: 'mark', text: mark.openingLine, emotion: 'CONFUSED' },
     ]);
@@ -181,18 +305,46 @@ export const BurnerPhoneModal: React.FC<BurnerPhoneModalProps> = ({
   };
 
   const finishCall = (
-    outcome: 'HOOKED' | 'ESCAPED' | 'REPORTED',
+    outcome: 'HOOKED' | 'ESCAPED' | 'REPORTED' | 'SPARED',
     mark: MarkProfile,
     tactics: TacticId[],
     leaksUsed: string[]
   ) => {
     setCallOutcome(outcome);
-    const cashDelta = outcome === 'HOOKED' ? mark.payoutAmount : 0;
-    const repDelta = outcome === 'HOOKED' ? 18 : 5;
-    const traceDelta = outcome === 'REPORTED' ? 32 : outcome === 'HOOKED' ? 22 : 12;
+    const baseCash = outcome === 'HOOKED' ? mark.payoutAmount : 0;
+    const cashDelta = Math.round(baseCash * alignmentPerks.scamCashMultiplier);
+    const repDelta = outcome === 'HOOKED' ? 18 : outcome === 'SPARED' ? 10 : 5;
+    const traceDelta = outcome === 'REPORTED' ? 32 : outcome === 'HOOKED' ? 22 : outcome === 'SPARED' ? 2 : 12;
     const heatDelta = outcome === 'REPORTED' ? 2 : outcome === 'HOOKED' ? 1 : 0;
 
-    if (outcome === 'HOOKED') soundEngine.playCashChime();
+    // Grey Morality & Moral Injury math
+    let alignmentDelta = 0;
+    let moralInjuryDelta = 0;
+    if (outcome === 'HOOKED') {
+      if (mark.moralCategory === 'sympathetic') {
+        alignmentDelta = -15;
+        moralInjuryDelta = 15;
+      } else {
+        alignmentDelta = +12;
+      }
+    } else if (outcome === 'SPARED' && mark.moralCategory === 'sympathetic') {
+      alignmentDelta = +12;
+      moralInjuryDelta = -10;
+    }
+
+    const rewardBundle =
+      outcome === 'HOOKED' || outcome === 'SPARED'
+        ? rollVariableRewardBundle({
+            ownedIntelIds: tacticalIntelCards.map((c) => c.id),
+            existingTokenNodeIds: discountTokens.filter((t) => !t.used).map((t) => t.targetNodeId),
+            fundedNodeIds: fundedPlanNodes,
+          })
+        : undefined;
+    if (rewardBundle) {
+      setLastRewardBanner(rewardBundle);
+    }
+
+    if (outcome === 'HOOKED' || outcome === 'SPARED') soundEngine.playCashChime();
     else soundEngine.playAlarm();
 
     const entry: LedgerEntry = {
@@ -201,15 +353,68 @@ export const BurnerPhoneModal: React.FC<BurnerPhoneModalProps> = ({
       markName: mark.name,
       markAge: mark.age,
       occupation: mark.occupation,
+      moralCategory: mark.moralCategory,
+      alignmentDelta,
       outcome,
       cashDelta,
       tacticsUsed: Array.from(new Set(tactics)),
       leakedDetailsUsed: leaksUsed,
-      aftermath: outcome === 'HOOKED' ? mark.aftermathHooked : mark.aftermathEscaped,
+      aftermath:
+        outcome === 'SPARED'
+          ? `Raka disconnected before draining ${mark.name}. You tipped them off anonymously about the ${mark.leakSource} leak (+12 Robin Hood).`
+          : outcome === 'HOOKED'
+            ? mark.aftermathHooked
+            : mark.aftermathEscaped,
     };
 
-    onCallComplete({ entry, traceDelta, cashDelta, repDelta, heatDelta, markId: mark.id });
-    onLogTelemetry({ event: `LINE_CALL_${outcome}`, detail: `${mark.id} cash=${cashDelta}` });
+    onCallComplete({
+      entry,
+      traceDelta,
+      cashDelta,
+      repDelta,
+      heatDelta,
+      markId: mark.id,
+      alignmentDelta,
+      moralInjuryDelta,
+      rewardBundle,
+    });
+    onLogTelemetry({ event: `LINE_CALL_${outcome}`, detail: `${mark.id} cash=${cashDelta} align=${alignmentDelta}` });
+  };
+
+  const executeTreasuryCounter = (step: (typeof TREASURY_QUICK_COUNTERS)[number]) => {
+    if (!selectedMark || !selectedMark.isTreasuryTarget || loading || callOutcome) return;
+    if (usedTreasurySteps.includes(step.key)) return;
+    const nextSteps = [...usedTreasurySteps, step.key];
+    setUsedTreasurySteps(nextSteps);
+    setUsedTactics((prev) => [...prev, step.tacticId]);
+
+    const newTrust = nextSteps.length >= 4 ? 100 : Math.min(99, trust + step.trancheGain);
+    setTrust(newTrust);
+    soundEngine.playCashChime();
+
+    const trancheNote =
+      newTrust >= 100
+        ? 'TRANCHE 3 CLEARED: ₹400 CRORE IN BUFFER — SERVER TERMINAL OVERRIDE ENGAGING!'
+        : newTrust >= 66
+          ? 'TRANCHE 2 CLEARED: ₹250 CRORE STAGED'
+          : 'TRANCHE 1 CLEARED: ₹100 CRORE STAGED';
+
+    setTurns((prev) => [
+      ...prev,
+      { speaker: 'player', text: `[${step.key}: ${step.label}] ${step.pitch}`, surge: true },
+      { speaker: 'system', text: trancheNote },
+      { speaker: 'mark', text: step.reply, emotion: newTrust >= 100 ? 'PANIC' : 'ANXIOUS' },
+    ]);
+    soundEngine.speak(step.reply, selectedMark.voicePitch, selectedMark.voiceRate);
+    onLogTelemetry({ event: 'TREASURY_TRANCHE_COUNTER', tactic: step.tacticId, detail: `trust=${newTrust}` });
+
+    if (newTrust >= 95) {
+      soundEngine.playAlarm();
+      window.setTimeout(() => {
+        setInCall(false);
+        onTreasuryBetrayal();
+      }, 950);
+    }
   };
 
   const detectLeakedDetailInSpeech = (mark: MarkProfile, text: string, explicitTag?: LeakedDetailTag): LeakedDetailTag | null => {
@@ -365,14 +570,15 @@ export const BurnerPhoneModal: React.FC<BurnerPhoneModalProps> = ({
         detail: `trust=${newTrust} susp=${newSusp}`,
       });
 
-      // M04 Special Hook: Halfway through the Municipal Treasury call, Mayor Shenoy triggers his covert STF beacon!
+      // M04 Special Hook: When Municipal Treasury call reaches ₹400 Cr (Trust >= 95 or 4 turns), launch 10s Server Terminal split!
       const playerTurnCount = updatedTurns.filter((t) => t.speaker === 'player').length;
-      if (selectedMark.isTreasuryTarget && (playerTurnCount >= 2 || newTrust >= 50)) {
+      if (selectedMark.isTreasuryTarget && (newTrust >= 95 || playerTurnCount >= 4)) {
+        setTrust(100);
         soundEngine.playAlarm();
         window.setTimeout(() => {
           setInCall(false);
           onTreasuryBetrayal();
-        }, 1200);
+        }, 1100);
         return;
       }
 
@@ -452,24 +658,24 @@ export const BurnerPhoneModal: React.FC<BurnerPhoneModalProps> = ({
             </div>
           </div>
 
-          {/* 3 Integrated Burner Modes */}
-          <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-900 border border-slate-800">
+          {/* 4 Integrated Burner Modes */}
+          <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-slate-900 border border-slate-800">
             <button
               onClick={() => {
                 setInCall(false);
                 setActiveTab('breach');
               }}
-              className={`px-3.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
                 activeTab === 'breach' ? 'bg-cyan-500 text-slate-950 shadow-sm' : 'text-slate-300 hover:text-white'
               }`}
             >
               <Zap className="w-3.5 h-3.5" />
-              Dark-Web Breach
+              Breach
             </button>
             <button
               onClick={() => setActiveTab('line')}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                activeTab === 'line' ? 'bg-white/28 text-white shadow-sm' : 'text-white/70 hover:text-white'
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                activeTab === 'line' ? 'bg-pink-500 text-white shadow-sm' : 'text-slate-300 hover:text-white'
               }`}
             >
               <Phone className="w-3.5 h-3.5" />
@@ -480,12 +686,24 @@ export const BurnerPhoneModal: React.FC<BurnerPhoneModalProps> = ({
                 setInCall(false);
                 setActiveTab('plan');
               }}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                activeTab === 'plan' ? 'bg-white/28 text-white shadow-sm' : 'text-white/70 hover:text-white'
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                activeTab === 'plan' ? 'bg-amber-400 text-slate-950 shadow-sm' : 'text-slate-300 hover:text-white'
               }`}
             >
               <Crosshair className="w-3.5 h-3.5" />
-              Ransom Plan ({fundedPlanNodes.length}/4)
+              Ransom ({fundedPlanNodes.length}/4)
+            </button>
+            <button
+              onClick={() => {
+                setInCall(false);
+                setActiveTab('story');
+              }}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                activeTab === 'story' ? 'bg-emerald-400 text-slate-950 shadow-sm' : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              Story &amp; Recap
             </button>
           </div>
 
@@ -564,11 +782,36 @@ export const BurnerPhoneModal: React.FC<BurnerPhoneModalProps> = ({
                   <span className="text-xs text-zinc-400">Click Dial to launch split-screen Line call</span>
                 </div>
 
+                {lastRewardBanner && (
+                  <div className="p-3.5 rounded-xl bg-gradient-to-r from-amber-950/60 via-slate-900 to-cyan-950/60 border border-amber-400/45 space-y-1.5">
+                    <div className="flex items-center gap-2 text-xs font-mono font-bold text-amber-300">
+                      <Sparkles className="w-4 h-4 shrink-0" />
+                      VARIABLE-RATIO INTEL DROP
+                    </div>
+                    <div className="flex flex-wrap gap-2 text-[11px] font-mono">
+                      <span className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-200">
+                        +₹{lastRewardBanner.bonusCash.toLocaleString('en-IN')} Bonus
+                      </span>
+                      {lastRewardBanner.discountToken && (
+                        <span className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200">
+                          Token: -{lastRewardBanner.discountToken.discountPct}% {lastRewardBanner.discountToken.targetTitle}
+                        </span>
+                      )}
+                      {lastRewardBanner.intelCard && (
+                        <span className="px-2 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/40 text-cyan-200">
+                          Intel: {lastRewardBanner.intelCard.title}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-cyan-200/90 italic">{lastRewardBanner.zeigarnikHook.line}</p>
+                  </div>
+                )}
+
                 {unlockedMarkIds.length === 0 ? (
                   <div className="p-8 rounded-xl bg-[#0e121f] border border-zinc-800 text-center space-y-2">
                     <p className="text-sm text-zinc-300 font-medium">No leak dossiers decrypted yet.</p>
                     <p className="text-xs text-zinc-500">
-                      Click "Run 3s Breach" on the left to harvest Rohan Kulkarni’s RonaMed breach file.
+                      Click &ldquo;Run 3s Breach&rdquo; on the left to harvest RONA breach dossiers (mix of Sympathetic Civilians &amp; Corrupt Profiteers).
                     </p>
                   </div>
                 ) : (
@@ -578,10 +821,14 @@ export const BurnerPhoneModal: React.FC<BurnerPhoneModalProps> = ({
                       .map((m) => (
                         <div
                           key={m.id}
-                          className="p-4 rounded-xl bg-[#111626] border border-zinc-800 flex flex-col justify-between gap-3"
+                          className={`p-4 rounded-xl border flex flex-col justify-between gap-3 ${
+                            m.moralCategory === 'corrupt'
+                              ? 'bg-[#17131d] border-amber-500/40'
+                              : 'bg-[#111626] border-sky-500/35'
+                          }`}
                         >
                           <div className="space-y-1.5">
-                            <div className="flex items-center justify-between">
+                            <div className="flex items-center justify-between gap-2">
                               <span className="font-display text-sm font-bold text-white">
                                 {m.name}, {m.age}
                               </span>
@@ -589,10 +836,24 @@ export const BurnerPhoneModal: React.FC<BurnerPhoneModalProps> = ({
                                 ₹{m.payoutAmount.toLocaleString('en-IN')}
                               </span>
                             </div>
+                            <div className="flex items-center gap-1.5 text-[10.5px] font-mono font-semibold">
+                              {m.moralCategory === 'corrupt' ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-300">
+                                  <Scale className="w-3 h-3" /> Corrupt Profiteer (+12 Robin Hood)
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sky-500/20 border border-sky-400/40 text-sky-300">
+                                  <Heart className="w-3 h-3" /> Sympathetic Civilian (-15 Thief / Spare +12)
+                                </span>
+                              )}
+                            </div>
                             <div className="text-[11px] font-mono text-cyan-400">{m.leakSource}</div>
                             <div className="text-xs text-zinc-400">
                               {m.occupation} · {m.district}
                             </div>
+                            <p className="text-[11px] text-zinc-300/90 leading-snug bg-black/25 p-2 rounded border border-white/5">
+                              {m.humanityNote}
+                            </p>
                             <div className="pt-1 space-y-1">
                               {m.leakedDetails.map((d) => (
                                 <div key={d.id} className="text-[11px] font-mono text-pink-300">
@@ -707,6 +968,107 @@ export const BurnerPhoneModal: React.FC<BurnerPhoneModalProps> = ({
                   </div>
                 </div>
               </div>
+
+              {/* Dossier Humanity Profile + Moral Injury Indicator */}
+              <div className="p-3 rounded-xl bg-black/30 border border-white/10 space-y-1.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={`inline-flex items-center gap-1 font-mono text-[10.5px] font-bold uppercase ${
+                      selectedMark.moralCategory === 'corrupt' ? 'text-amber-300' : 'text-sky-300'
+                    }`}
+                  >
+                    {selectedMark.moralCategory === 'corrupt' ? (
+                      <>
+                        <Scale className="w-3.5 h-3.5" /> Corrupt Profiteer
+                      </>
+                    ) : (
+                      <>
+                        <Heart className="w-3.5 h-3.5" /> Sympathetic Civilian
+                      </>
+                    )}
+                  </span>
+                  {moralInjury > 0 && (
+                    <span className="font-mono text-[10px] text-rose-300 bg-rose-950/60 px-1.5 py-0.5 rounded border border-rose-500/40">
+                      Moral Injury {moralInjury}% (+15% Stress)
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-zinc-300 leading-snug">{selectedMark.humanityNote}</p>
+                {selectedMark.moralCategory === 'sympathetic' && !callOutcome && (
+                  <button
+                    onClick={() => finishCall('SPARED', selectedMark, usedTactics, usedLeakIds)}
+                    className="w-full mt-1 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 text-amber-200 font-mono text-[11px] font-semibold flex items-center justify-center gap-1.5"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    Spare Target &amp; Warn About Leak (+12 Robin Hood)
+                  </button>
+                )}
+              </div>
+
+              {/* M04 SPECIAL: ₹400-CRORE 3-TRANCHE PROGRESS BAR + CASIE HINT + DETERMINISTIC 1-2-3-4 COUNTERS */}
+              {selectedMark.isTreasuryTarget && (
+                <div className="p-3.5 rounded-xl bg-gradient-to-b from-rose-950/55 to-zinc-950 border border-rose-500/50 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-mono font-bold text-rose-300 uppercase">
+                      ₹400-CRORE WIRE PROGRESS
+                    </span>
+                    <span className="text-xs font-mono font-bold text-emerald-300 tabular-nums">
+                      {trust >= 95 ? '₹400 Cr' : trust >= 66 ? '₹250 Cr' : trust >= 38 ? '₹100 Cr' : '₹0 Cr'} / ₹400 Cr
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {[
+                      { label: '₹100 Cr', active: trust >= 38 },
+                      { label: '₹250 Cr', active: trust >= 66 },
+                      { label: '₹400 Cr', active: trust >= 95 },
+                    ].map((tr) => (
+                      <div
+                        key={tr.label}
+                        className={`py-1 px-2 rounded text-center font-mono text-[10.5px] font-bold border ${
+                          tr.active
+                            ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
+                            : 'bg-zinc-900 border-zinc-700 text-zinc-400'
+                        }`}
+                      >
+                        {tr.label}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="p-2 rounded bg-cyan-950/50 border border-cyan-500/40 text-[11px] font-mono text-cyan-200">
+                    CASIE HINT: &ldquo;Official fears Vigilance Audit; vulnerable to Authority + False Urgency.&rdquo;
+                  </div>
+                  <div className="space-y-1.5">
+                    <div className="text-[10.5px] font-mono text-zinc-400 uppercase">
+                      Press [1] → [2] → [3] → [4] or Click to Clear All 3 Tranches:
+                    </div>
+                    {TREASURY_QUICK_COUNTERS.map((step) => {
+                      const done = usedTreasurySteps.includes(step.key);
+                      return (
+                        <button
+                          key={step.key}
+                          disabled={done || loading || Boolean(callOutcome)}
+                          onClick={() => executeTreasuryCounter(step)}
+                          className={`w-full text-left px-2.5 py-2 rounded-lg border text-xs font-medium flex items-center justify-between gap-2 transition ${
+                            done
+                              ? 'bg-emerald-950/40 border-emerald-600/50 text-emerald-300 opacity-65'
+                              : 'bg-rose-500/15 hover:bg-rose-500/30 border-rose-400/50 text-white'
+                          }`}
+                        >
+                          <span className="truncate">
+                            <kbd className="px-1.5 py-0.5 mr-1.5 rounded bg-black/50 border border-white/20 font-mono text-[10px]">
+                              {step.key}
+                            </kbd>
+                            {step.label}
+                          </span>
+                          <span className="font-mono text-[10px] text-amber-300 shrink-0">
+                            {done ? 'CLEARED' : `+${step.trancheGain}%`}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {/* Glowing Clickable Leaked Detail Leverage Tags (+25 Trust Surge!) */}
               <div className="space-y-2">
@@ -860,25 +1222,45 @@ export const BurnerPhoneModal: React.FC<BurnerPhoneModalProps> = ({
               {callOutcome ? (
                 <div className="p-4 border-t border-zinc-800 bg-[#121829] space-y-3">
                   <div className="flex items-start gap-3">
-                    {callOutcome === 'HOOKED' ? (
+                    {callOutcome === 'HOOKED' || callOutcome === 'SPARED' ? (
                       <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
                     ) : (
                       <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
                     )}
-                    <div>
+                    <div className="space-y-1">
                       <h4 className="font-display text-sm font-bold text-white">
-                        {callOutcome === 'HOOKED'
-                          ? `Credits Wired (+₹${selectedMark.payoutAmount.toLocaleString('en-IN')}) — Logged in Ledger`
-                          : callOutcome === 'REPORTED'
-                            ? 'Target Reported Call to Helpline 1930 (+32% Trace, +2 Heat)'
-                            : 'Target Verified & Hung Up (+12% Trace)'}
+                        {callOutcome === 'SPARED'
+                          ? `Target Spared — Anonymous Leak Warning Sent (+12 Robin Hood)`
+                          : callOutcome === 'HOOKED'
+                            ? `Credits Wired (+₹${Math.round(selectedMark.payoutAmount * alignmentPerks.scamCashMultiplier).toLocaleString('en-IN')}) · ${
+                                selectedMark.moralCategory === 'corrupt' ? '+12 Robin Hood' : '-15 Thief / +15% Moral Injury'
+                              }`
+                            : callOutcome === 'REPORTED'
+                              ? 'Target Reported Call to Helpline 1930 (+32% Trace, +2 Heat)'
+                              : 'Target Verified & Hung Up (+12% Trace)'}
                       </h4>
-                      <p className="text-xs text-zinc-300 mt-1">
-                        {callOutcome === 'HOOKED' ? selectedMark.aftermathHooked : selectedMark.aftermathEscaped}
+                      <p className="text-xs text-zinc-300">
+                        {callOutcome === 'SPARED'
+                          ? `You protected ${selectedMark.name} from the ${selectedMark.leakSource} breach. Your vocal composure steadies.`
+                          : callOutcome === 'HOOKED'
+                            ? selectedMark.aftermathHooked
+                            : selectedMark.aftermathEscaped}
                       </p>
+                      {lastRewardBanner && (
+                        <div className="pt-1.5 text-[11px] font-mono text-amber-300 space-y-0.5">
+                          <div>
+                            Bonus Drop: +₹{lastRewardBanner.bonusCash.toLocaleString('en-IN')}
+                            {lastRewardBanner.discountToken
+                              ? ` · -${lastRewardBanner.discountToken.discountPct}% ${lastRewardBanner.discountToken.targetTitle}`
+                              : ''}
+                            {lastRewardBanner.intelCard ? ` · Intel: ${lastRewardBanner.intelCard.title}` : ''}
+                          </div>
+                          <div className="text-cyan-300/90 italic">{lastRewardBanner.zeigarnikHook.line}</div>
+                        </div>
+                      )}
                     </div>
                   </div>
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-2.5">
                     <button
                       onClick={() => {
                         setInCall(false);
@@ -966,7 +1348,13 @@ export const BurnerPhoneModal: React.FC<BurnerPhoneModalProps> = ({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {RANSOM_PLAN_NODES.map((node, idx) => {
                 const funded = fundedPlanNodes.includes(node.id);
-                const canAfford = cash >= node.cost;
+                const bestToken = activeTokens[0];
+                const totalDiscountPct = Math.min(
+                  35,
+                  alignmentPerks.ransomDiscountBonusPct + (bestToken?.discountPct ?? 0)
+                );
+                const effectiveCost = Math.round(node.cost * (1 - totalDiscountPct / 100));
+                const canAfford = cash >= effectiveCost;
                 return (
                   <div
                     key={node.id}
@@ -977,14 +1365,29 @@ export const BurnerPhoneModal: React.FC<BurnerPhoneModalProps> = ({
                     }`}
                   >
                     <div className="space-y-1.5">
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <span className="font-display text-base font-bold text-white">
                           0{idx + 1}. {node.title}
                         </span>
-                        <span className="font-mono text-sm font-bold text-amber-400">
-                          ₹{node.cost.toLocaleString('en-IN')}
-                        </span>
+                        <div className="text-right font-mono">
+                          {totalDiscountPct > 0 && !funded && (
+                            <span className="text-[11px] line-through text-zinc-500 mr-1.5">
+                              ₹{node.cost.toLocaleString('en-IN')}
+                            </span>
+                          )}
+                          <span className="text-sm font-bold text-amber-400">
+                            ₹{effectiveCost.toLocaleString('en-IN')}
+                          </span>
+                        </div>
                       </div>
+                      {totalDiscountPct > 0 && !funded && (
+                        <div className="text-[10.5px] font-mono text-emerald-300 flex items-center gap-1">
+                          <Tag className="w-3 h-3" />
+                          {totalDiscountPct}% off ({alignmentPerks.ransomDiscountBonusPct > 0 ? 'Robin Hood' : ''}
+                          {alignmentPerks.ransomDiscountBonusPct > 0 && bestToken ? ' + ' : ''}
+                          {bestToken ? bestToken.sourceLabel : ''})
+                        </div>
+                      )}
                       <p className="text-xs text-zinc-300 leading-relaxed">{node.summary}</p>
                       <p className="text-[11px] font-mono text-cyan-400">{node.unlockEffect}</p>
                     </div>
@@ -992,7 +1395,7 @@ export const BurnerPhoneModal: React.FC<BurnerPhoneModalProps> = ({
                       disabled={funded || !canAfford}
                       onClick={() => {
                         soundEngine.playCashChime();
-                        onFundPlanNode(node);
+                        onFundPlanNode(node, effectiveCost, bestToken?.id);
                       }}
                       className={`w-full py-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
                         funded
@@ -1005,12 +1408,12 @@ export const BurnerPhoneModal: React.FC<BurnerPhoneModalProps> = ({
                       {funded ? (
                         <>
                           <Unlock className="w-3.5 h-3.5" />
-                          Funded & Ready
+                          Funded &amp; Ready
                         </>
                       ) : (
                         <>
                           <Lock className="w-3.5 h-3.5" />
-                          {canAfford ? `Fund Node (₹${node.cost.toLocaleString('en-IN')})` : 'Need More Credits from The Line'}
+                          {canAfford ? `Fund Node (₹${effectiveCost.toLocaleString('en-IN')})` : 'Need More Credits from The Line'}
                         </>
                       )}
                     </button>
@@ -1023,7 +1426,7 @@ export const BurnerPhoneModal: React.FC<BurnerPhoneModalProps> = ({
               <div className="p-4 rounded-xl bg-cyan-950/40 border border-cyan-500/60 flex items-center justify-between gap-4">
                 <div>
                   <div className="font-display text-sm font-bold text-cyan-200">
-                    All 4 Prep Nodes Funded — M03: Cloudburst & Snatch Ready!
+                    All 4 Prep Nodes Funded — M03: Cloudburst &amp; Snatch Ready!
                   </div>
                   <p className="text-xs text-zinc-300">
                     Your Flood-Spec Heavy Rig is parked outside Silk Grid Safehouse. Drive to Rona Pump House!
@@ -1037,6 +1440,223 @@ export const BurnerPhoneModal: React.FC<BurnerPhoneModalProps> = ({
                 </button>
               </div>
             )}
+          </div>
+        )}
+
+        {/* TAB 4: STORY, ALIGNMENT & RECAP */}
+        {activeTab === 'story' && (
+          <div className="flex-1 overflow-y-auto p-6 space-y-5">
+            {/* Grey Morality Alignment Meter & Perks */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              <div className="lg:col-span-7 p-4 rounded-xl bg-[#101628] border border-slate-700 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    {alignmentTier === 'robin_hood' ? (
+                      <Scale className="w-5 h-5 text-amber-400" />
+                    ) : alignmentTier === 'thief' ? (
+                      <Flame className="w-5 h-5 text-rose-400" />
+                    ) : (
+                      <ShieldCheck className="w-5 h-5 text-cyan-400" />
+                    )}
+                    <div>
+                      <div className="text-[10.5px] font-mono uppercase tracking-wider text-slate-400">
+                        Grey Morality Spectrum
+                      </div>
+                      <div className="font-display text-base font-bold text-white">
+                        {alignmentPerks.label} ({alignment >= 0 ? `+${alignment}` : alignment})
+                      </div>
+                    </div>
+                  </div>
+                  <span className="text-xs font-mono text-slate-300">
+                    Moral Injury: <strong className={moralInjury > 0 ? 'text-rose-400' : 'text-emerald-400'}>{moralInjury}%</strong>
+                  </span>
+                </div>
+
+                {/* Spectrum Bar */}
+                <div className="space-y-1">
+                  <div className="h-2.5 rounded-full bg-gradient-to-r from-rose-600 via-slate-600 to-amber-400 relative overflow-hidden">
+                    <div
+                      className="absolute top-0 bottom-0 w-2 bg-white shadow-[0_0_8px_#fff] rounded-full"
+                      style={{ left: `calc(${((alignment + 100) / 200) * 100}% - 4px)` }}
+                    />
+                  </div>
+                  <div className="flex justify-between text-[10px] font-mono text-slate-400">
+                    <span>-100 Selfish Thief</span>
+                    <span>0 Conflicted Survivor</span>
+                    <span>+100 Robin Hood</span>
+                  </div>
+                </div>
+                <p className="text-xs text-slate-300">{alignmentPerks.perkSummary}</p>
+              </div>
+
+              {/* Old Rona Household Status Card */}
+              <div className="lg:col-span-5 p-4 rounded-xl bg-[#111626] border border-amber-500/30 flex flex-col justify-between gap-3">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-mono uppercase text-amber-300 flex items-center gap-1.5">
+                      <Home className="w-3.5 h-3.5" /> Old Rona — Amma&apos;s Flat
+                    </span>
+                    <span className="text-xs font-mono text-zinc-300">
+                      {household.cyclesNeglected > 0 ? `Neglected: ${household.cyclesNeglected}` : 'Cared For'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 pt-1 text-center font-mono text-xs">
+                    <div className="p-2 rounded bg-black/30 border border-white/10">
+                      <div className="text-[10px] text-zinc-400">Health</div>
+                      <div className={household.ammaHealth < 50 ? 'text-rose-400 font-bold' : 'text-emerald-300 font-bold'}>
+                        {household.ammaHealth}%
+                      </div>
+                    </div>
+                    <div className="p-2 rounded bg-black/30 border border-white/10">
+                      <div className="text-[10px] text-zinc-400">Trust</div>
+                      <div className="text-amber-300 font-bold">{household.ammaTrust}%</div>
+                    </div>
+                    <div className="p-2 rounded bg-black/30 border border-white/10">
+                      <div className="text-[10px] text-zinc-400">Relief</div>
+                      <div className="text-cyan-300 font-bold">{household.oldRonaRelief}%</div>
+                    </div>
+                  </div>
+                </div>
+                {onOpenHouseholdTriage && (
+                  <button
+                    onClick={() => {
+                      onClose();
+                      onOpenHouseholdTriage();
+                    }}
+                    className="w-full py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-xs"
+                  >
+                    Open Household Triage (Send Meds / Tarps)
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* 5-Act Campaign Relationships & Branch Status */}
+            {campaignState && (
+              <div className="p-4 rounded-xl bg-[#0e1526] border border-cyan-500/25 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-mono uppercase tracking-wider text-cyan-300 font-bold">
+                    RONA Character Relationships &amp; Story Path
+                  </span>
+                  <span className="rounded-md border border-white/15 bg-white/5 px-2.5 py-0.5 text-[11px] font-mono text-slate-200">
+                    Path:{' '}
+                    <strong className="text-emerald-300">
+                      {campaignState.moralBranch === 'robin_hood'
+                        ? 'The Flood Phantom (Robin Hood)'
+                        : campaignState.moralBranch === 'thief'
+                          ? 'The Apex Kingpin (Thief)'
+                          : 'Undecided (Locks in Act III M07)'}
+                    </strong>
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  {[
+                    { name: 'Amma', val: campaignState.relationships.amma, bar: 'bg-pink-400' },
+                    { name: 'Dr. Kavya', val: campaignState.relationships.drKavya, bar: 'bg-emerald-400' },
+                    { name: 'Mani', val: campaignState.relationships.mani, bar: 'bg-amber-400' },
+                    { name: 'Bhai Saab', val: campaignState.relationships.bhaiSaab, bar: 'bg-cyan-400' },
+                    { name: 'ACP Raghav Heat', val: campaignState.relationships.acpRaghavSuspicion, bar: 'bg-rose-400' },
+                  ].map((rel) => (
+                    <div key={rel.name} className="p-2.5 rounded-lg bg-black/30 border border-white/10 space-y-1.5">
+                      <div className="flex items-center justify-between text-[10.5px] font-mono">
+                        <span className="text-slate-300 truncate">{rel.name}</span>
+                        <span className="font-bold text-white">{rel.val}</span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                        <div className={`h-full rounded-full ${rel.bar}`} style={{ width: `${rel.val}%` }} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Discount Tokens & Tactical Intel Cards */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="p-4 rounded-xl bg-[#0e1424] border border-slate-800 space-y-2">
+                <div className="text-xs font-mono uppercase text-amber-300 flex items-center gap-1.5">
+                  <Tag className="w-3.5 h-3.5" /> Black-Market Discount Tokens ({activeTokens.length})
+                </div>
+                {activeTokens.length === 0 ? (
+                  <p className="text-xs text-slate-400">Run Dark-Web Breaches or Line calls to roll discount tokens for Ransom nodes.</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {activeTokens.map((t) => (
+                      <div key={t.id} className="px-3 py-2 rounded-lg bg-amber-950/35 border border-amber-500/35 text-xs flex justify-between">
+                        <span className="text-amber-200 font-medium">{t.targetTitle} ({t.sourceLabel})</span>
+                        <span className="font-mono text-amber-400">-{t.discountPct}%</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="p-4 rounded-xl bg-[#0e1424] border border-slate-800 space-y-2">
+                <div className="text-xs font-mono uppercase text-cyan-300 flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5" /> Tactical Intel Cards ({tacticalIntelCards.length})
+                </div>
+                {tacticalIntelCards.length === 0 ? (
+                  <p className="text-xs text-slate-400">Unlock rare patrol &amp; vault intel drops during breaches and calls.</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {tacticalIntelCards.map((c) => (
+                      <div key={c.id} className="px-3 py-2 rounded-lg bg-cyan-950/35 border border-cyan-500/35 text-xs">
+                        <div className="font-semibold text-cyan-200">{c.title}</div>
+                        <div className="text-[11px] text-slate-300">{c.detail}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Dialogue & Story Backlog + Moral Choices */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="p-4 rounded-xl bg-[#0e1424] border border-slate-800 space-y-2.5">
+                <div className="text-xs font-mono uppercase text-cyan-300">Recent Story &amp; Dialogue Log</div>
+                {storyBacklog.length === 0 ? (
+                  <p className="text-xs text-slate-400">Story dialogues and bracketed explanations will archive here as you progress.</p>
+                ) : (
+                  <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                    {storyBacklog.slice(0, 12).map((b) => (
+                      <div key={b.id} className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800 text-xs space-y-0.5">
+                        <div className="flex justify-between text-[10.5px] font-mono text-cyan-400">
+                          <span>{b.speaker}</span>
+                          <span className="text-slate-500">{b.timestamp}</span>
+                        </div>
+                        <div className="text-white">&ldquo;{b.dialogue}&rdquo;</div>
+                        <div className="text-[11px] text-amber-200/85">[{b.storyContext}]</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="p-4 rounded-xl bg-[#0e1424] border border-slate-800 space-y-2.5">
+                <div className="text-xs font-mono uppercase text-amber-300">Moral Choices History</div>
+                {moralChoices.length === 0 ? (
+                  <p className="text-xs text-slate-400">Your prologue vows, triage decisions, and server splits will be recorded here.</p>
+                ) : (
+                  <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                    {moralChoices.slice(0, 12).map((mc) => (
+                      <div key={mc.id} className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800 text-xs flex items-start justify-between gap-2">
+                        <div>
+                          <div className="font-semibold text-white">{mc.title}</div>
+                          <div className="text-[11px] text-slate-400">{mc.choiceLabel} · {mc.consequence}</div>
+                        </div>
+                        <span
+                          className={`font-mono text-[11px] font-bold shrink-0 ${
+                            mc.alignmentDelta >= 0 ? 'text-amber-300' : 'text-rose-400'
+                          }`}
+                        >
+                          {mc.alignmentDelta >= 0 ? `+${mc.alignmentDelta}` : mc.alignmentDelta}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
         )}
       </div>

@@ -12,10 +12,46 @@ import {
 } from '../src/game/missionEngine';
 import { MISSIONS } from '../src/data/gameData';
 
-test('validateMissionCatalog verifies all 8 campaign missions (M01-M08)', () => {
+import {
+  canLockMoralBranch,
+  canOpenFloodControlDam,
+  getCompassBearing,
+  INITIAL_CAMPAIGN_STATE,
+  sanitizeCampaignState,
+} from '../src/game/campaignState';
+
+test('validateMissionCatalog verifies all 10 campaign missions (M01-M10 across 5 Acts)', () => {
   const result = validateMissionCatalog(MISSIONS);
   assert.equal(result.valid, true, result.errors.join('; '));
-  assert.equal(MISSIONS.length, 8);
+  assert.equal(MISSIONS.length, 10);
+  const acts = new Set(MISSIONS.map((m) => m.act));
+  assert.deepEqual(Array.from(acts).sort(), [1, 2, 3, 4, 5]);
+});
+
+test('campaignState guards prevent bypassing Dam prerequisites or overwriting locked branch', () => {
+  assert.equal(canLockMoralBranch(INITIAL_CAMPAIGN_STATE), true);
+  assert.equal(canOpenFloodControlDam(INITIAL_CAMPAIGN_STATE, 'M08').allowed, false);
+
+  const lockedRobin = sanitizeCampaignState({
+    ...INITIAL_CAMPAIGN_STATE,
+    moralBranch: 'robin_hood',
+    clinicsRestored: 2,
+    sheltersRestored: false,
+  });
+  assert.equal(canLockMoralBranch(lockedRobin), false);
+  assert.equal(canOpenFloodControlDam(lockedRobin, 'M08').allowed, false);
+
+  const readyForDam = sanitizeCampaignState({
+    ...lockedRobin,
+    clinicsRestored: 3,
+    sheltersRestored: true,
+  });
+  assert.equal(canOpenFloodControlDam(readyForDam, 'M08').allowed, true);
+
+  assert.equal(getCompassBearing(0, -100), 'N');
+  assert.equal(getCompassBearing(100, 0), 'E');
+  assert.equal(getCompassBearing(0, 100), 'S');
+  assert.equal(getCompassBearing(-100, 100), 'SW');
 });
 
 test('mission state machine supports checkpoint, failure, restart, optional bonus, and idempotent completion', () => {

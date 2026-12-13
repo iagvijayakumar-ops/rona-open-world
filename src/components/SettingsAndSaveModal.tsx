@@ -9,6 +9,7 @@ interface SettingsAndSaveModalProps {
   onUpdateSettings: (next: GameSettings) => void;
   onManualSave: () => void;
   onResetCampaign: () => void;
+  onReplayPrologue?: () => void;
   onClose: () => void;
 }
 
@@ -19,6 +20,7 @@ export const SettingsAndSaveModal: React.FC<SettingsAndSaveModalProps> = ({
   onUpdateSettings,
   onManualSave,
   onResetCampaign,
+  onReplayPrologue,
   onClose,
 }) => {
   if (!open) return null;
@@ -68,6 +70,17 @@ export const SettingsAndSaveModal: React.FC<SettingsAndSaveModalProps> = ({
               >
                 <Save className="w-3.5 h-3.5" /> Save Now
               </button>
+              {onReplayPrologue && (
+                <button
+                  onClick={() => {
+                    onClose();
+                    onReplayPrologue();
+                  }}
+                  className="px-3 py-2 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 text-xs font-semibold transition-colors"
+                >
+                  Replay Prologue
+                </button>
+              )}
               <button
                 onClick={onResetCampaign}
                 className="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-rose-950 border border-slate-700 hover:border-rose-600 text-slate-200 text-xs font-medium flex items-center gap-1 transition-colors"
@@ -134,6 +147,52 @@ export const SettingsAndSaveModal: React.FC<SettingsAndSaveModalProps> = ({
                     }`}
                   >
                     {q}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Story Strip Frosted Glass Opacity */}
+            <div>
+              <div className="flex justify-between text-xs text-slate-200 mb-1">
+                <span>Story &amp; Dialogue Strip Opacity</span>
+                <span className="font-mono tabular-nums text-cyan-400">
+                  {Math.round((settings.storyStripOpacity ?? 0.72) * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.35}
+                max={0.95}
+                step={0.05}
+                value={settings.storyStripOpacity ?? 0.72}
+                onChange={(e) =>
+                  onUpdateSettings({ ...settings, storyStripOpacity: parseFloat(e.target.value) })
+                }
+                className="w-full accent-cyan-400"
+              />
+            </div>
+
+            {/* Mission Route Hints Toggle */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span className="text-xs text-slate-200 block">Mission Tactical Route Hints</span>
+                <span className="text-[10.5px] text-slate-400">
+                  Controls stealth route &amp; approach prompts inside Pump House &amp; Floor 14
+                </span>
+              </div>
+              <div className="flex gap-1.5">
+                {(['full', 'minimal', 'off'] as const).map((lvl) => (
+                  <button
+                    key={lvl}
+                    onClick={() => onUpdateSettings({ ...settings, missionHints: lvl })}
+                    className={`px-3 py-1.5 rounded-lg border text-xs font-semibold capitalize transition-colors ${
+                      (settings.missionHints ?? 'full') === lvl
+                        ? 'bg-amber-500/20 border-amber-400 text-white'
+                        : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {lvl}
                   </button>
                 ))}
               </div>

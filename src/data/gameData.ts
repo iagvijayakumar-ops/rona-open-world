@@ -113,6 +113,8 @@ export interface MarkProfile {
   institution: string;
   leakSource: string;
   archetype: MarkArchetype;
+  moralCategory: 'sympathetic' | 'corrupt';
+  humanityNote: string;
   vulnerability: string;
   payoutAmount: number;
   payoutThreshold: number;
@@ -120,7 +122,6 @@ export interface MarkProfile {
   voiceRate: number;
   avatarAccent: string;
   isTreasuryTarget?: boolean;
-  isFloodCrisis?: boolean;
   leakedDetails: LeakedDetailTag[];
   openingLine: string;
   aftermathHooked: string;
@@ -143,6 +144,8 @@ export const MARK_PROFILES: MarkProfile[] = [
     institution: 'RonaMed Cold-Chain',
     leakSource: 'RonaMed Loyalty Breach — Fictional',
     archetype: 'trusting',
+    moralCategory: 'sympathetic',
+    humanityNote: 'Working double shifts to pay for his diabetic father’s insulin cold-chain refills in Silk Grid.',
     vulnerability: 'Ordered urgent insulin cold-box for his father; anxious after 10 PM.',
     payoutAmount: 85000,
     payoutThreshold: 72,
@@ -182,6 +185,55 @@ export const MARK_PROFILES: MarkProfile[] = [
     },
   },
   {
+    id: 'mark_shetty',
+    name: 'Vikramaditya Shetty',
+    age: 52,
+    occupation: 'Apex Shell Drain Contractor',
+    district: 'Koramangala-9',
+    institution: 'Apex Shell Drainage Pvt.',
+    leakSource: 'Municipal Tender Leak — Fictional',
+    archetype: 'rushed',
+    moralCategory: 'corrupt',
+    humanityNote: 'Shell contractor hoarding 14 municipal flood pumps in a dry warehouse while Old Rona submerges.',
+    vulnerability: 'Terrified of Vigilance Audit uncovering his ghost storm-drain invoices.',
+    payoutAmount: 110000,
+    payoutThreshold: 74,
+    voicePitch: 0.85,
+    voiceRate: 1.05,
+    avatarAccent: '#eab308',
+    leakedDetails: [
+      {
+        id: 'det_pump_hoard',
+        tagLabel: 'WAREHOUSE #DK-14 (HOARDED PUMPS)',
+        keywords: ['dk-14', 'warehouse', 'pump', 'hoard', 'drain'],
+        pitchSnippet: 'Vigilance Audit flagged 14 missing municipal storm pumps billed as installed in Ward 9 but stored in Dockside Warehouse #DK-14.',
+        markReaction: 'Keep your voice down! Those pumps are... awaiting calibration! How did your desk pull my private warehouse log #DK-14?!',
+      },
+      {
+        id: 'det_kickback',
+        tagLabel: 'SHELL INVOICE #SH-400B',
+        keywords: ['sh-400b', 'invoice', 'shell', 'shenoy', 'kickback'],
+        pitchSnippet: 'Shell Invoice #SH-400B shows ₹18 Crore routed from Mayor Shenoy’s drain fund straight into your Koramangala-9 penthouse ledger.',
+        markReaction: 'Listen—if that invoice hits the press tonight I am finished! Tell me what compliance bond freezes the tribunal warrant!',
+      },
+    ],
+    openingLine: 'Yeah, Shetty speaking. Make it quick, I have a penthouse dinner in ten minutes.',
+    aftermathHooked: 'Vikramaditya Shetty lost ₹1,10,000 in skimmed storm-drain kickbacks—and panicked into releasing 6 hoarded Ward 9 pumps.',
+    aftermathEscaped: 'Shetty smelled the spoofed audit tone, hung up, and called Mayor Shenoy’s fixer to scrub his invoices.',
+    scriptedResponses: {
+      trusting: [
+        'Don’t freeze my contractor license tonight—tell me where to route the provisional compliance bond!',
+        'Wait, nobody else at City Hall knows about #SH-400B yet, right?!',
+      ],
+      skeptical: [
+        'Nice try—Vigilance doesn’t settle contractor audits over an encrypted burner at midnight.',
+        'If you actually had a tribunal warrant you would be at my gate, not asking for an audit transfer.',
+      ],
+      hangup: 'You’re fishing off a leaked tender sheet! Calling my lawyer and flagging this burner!',
+      comply: 'Fine! Take the ₹1,10,000 clearance bond and seal the Dockside warehouse file before morning!',
+    },
+  },
+  {
     id: 'mark_meena',
     name: 'Meena Deshmukh',
     age: 61,
@@ -190,6 +242,8 @@ export const MARK_PROFILES: MarkProfile[] = [
     institution: 'Apex Meridian Bank',
     leakSource: 'MetroMart Loyalty Breach — Fictional',
     archetype: 'trusting',
+    moralCategory: 'sympathetic',
+    humanityNote: 'Retired Old Rona schoolteacher saving her pension for cataract & knee clinic surgery.',
     vulnerability: 'Awaiting flood-relief groceries & knee clinic appointment in Old Rona.',
     payoutAmount: 65000,
     payoutThreshold: 68,
@@ -229,6 +283,55 @@ export const MARK_PROFILES: MarkProfile[] = [
     },
   },
   {
+    id: 'mark_goenka',
+    name: 'Nikhil Goenka',
+    age: 39,
+    occupation: 'Flood-Relief Price Gouger',
+    district: 'Dockside',
+    institution: 'Goenka Bulk Logistics',
+    leakSource: 'Dockside Customs Manifest Leak — Fictional',
+    archetype: 'cautious',
+    moralCategory: 'corrupt',
+    humanityNote: 'Black-market speculator marking up emergency insulin & bottled water 600% during Old Rona floods.',
+    vulnerability: 'Hiding undeclared relief crates from municipal customs inspectors.',
+    payoutAmount: 105000,
+    payoutThreshold: 76,
+    voicePitch: 0.9,
+    voiceRate: 1.08,
+    avatarAccent: '#f97316',
+    leakedDetails: [
+      {
+        id: 'det_goenka_crate',
+        tagLabel: 'HOARDED RELIEF LOT #GB-771',
+        keywords: ['gb-771', '771', 'water', 'hoard', 'crate', 'relief'],
+        pitchSnippet: 'Dockside Customs flagged 400 pallets of municipal relief lot #GB-771 being resold at 600% markup under your shell warehouse.',
+        markReaction: 'Whoa, slow down! Lot #GB-771 is private inventory—who leaked my Dockside manifest?!',
+      },
+      {
+        id: 'det_goenka_bribe',
+        tagLabel: 'OFFSHORE ESCROW #GN-88',
+        keywords: ['gn-88', 'offshore', 'escrow', 'ledger', 'markup'],
+        pitchSnippet: 'Your offshore escrow #GN-88 is queued for emergency seizure under the Monsoon Profiteering Order.',
+        markReaction: 'Don’t touch escrow #GN-88! Tell me what settlement clears the seizure flag tonight!',
+      },
+    ],
+    openingLine: 'Goenka Logistics. Unless you’re buying bulk generators at triple rate, hang up.',
+    aftermathHooked: 'Profiteer Nikhil Goenka wired ₹1,05,000 in panic—and his Dockside gouging ring collapsed before dawn.',
+    aftermathEscaped: 'Goenka suspected a rival syndicate sting and cut the encrypted line immediately.',
+    scriptedResponses: {
+      trusting: [
+        'Hold the customs raid—how fast does the Directorate release the seizure order once I settle?',
+        'Keep my warehouse off the patrol bulletin tonight, please!',
+      ],
+      skeptical: [
+        'Customs inspectors show up with bolt cutters, not burner-phone escrow links.',
+        'You bought a Dockside manifest leak, didn’t you? I am hanging up.',
+      ],
+      hangup: 'Nice bluff, hustler! Nobody shakes down Goenka Logistics over a burner!',
+      comply: 'Alright, alright—wiring ₹1,05,000 clearance escrow now! Keep the patrol vans off my pier!',
+    },
+  },
+  {
     id: 'mark_arjun',
     name: 'Arjun Rao',
     age: 29,
@@ -237,6 +340,8 @@ export const MARK_PROFILES: MarkProfile[] = [
     institution: 'Vayu Cyber-Net',
     leakSource: 'Rona HealthNet Breach — Fictional',
     archetype: 'rushed',
+    moralCategory: 'sympathetic',
+    humanityNote: 'Supporting his younger sister Ananya’s engineering college tuition on a tight night-shift salary.',
     vulnerability: 'In a midnight server migration in Koramangala-9; terrified of SIM/link cutoff.',
     payoutAmount: 95000,
     payoutThreshold: 76,
@@ -284,6 +389,8 @@ export const MARK_PROFILES: MarkProfile[] = [
     institution: 'Neo-Port Customs Desk',
     leakSource: 'Neo-Port Manifest Leak — Fictional',
     archetype: 'cautious',
+    moralCategory: 'sympathetic',
+    humanityNote: 'Widowed freight clerk saving every rupee for her son Dev’s return flight home.',
     vulnerability: 'Managing storm-surge dock manifests; protective of her son studying abroad.',
     payoutAmount: 78000,
     payoutThreshold: 76,
@@ -329,269 +436,53 @@ export const MARK_PROFILES: MarkProfile[] = [
     occupation: 'Rona Municipal Treasury Director',
     district: 'Koramangala-9',
     institution: 'Rona Municipal Treasury (Fictional)',
-    leakSource: 'Spoofed Treasury Auth Keys — Funded',
+    leakSource: 'Mayor Shenoy Floor 14 Override — #RN-400',
     archetype: 'official',
-    vulnerability: 'Controls Rona flood-relief emergency escrow; rattled by Mayor Shenoy’s private ledger.',
-    payoutAmount: 250000,
-    payoutThreshold: 60,
+    moralCategory: 'corrupt',
+    humanityNote: 'Signed off on Mayor Shenoy’s frozen ₹400 Cr flood-drain escrow while Old Rona went underwater.',
+    vulnerability: 'Official fears Vigilance Audit; vulnerable to Authority + False Urgency.',
+    payoutAmount: 400000,
+    payoutThreshold: 95,
     voicePitch: 0.82,
     voiceRate: 0.96,
     avatarAccent: '#ef4444',
     isTreasuryTarget: true,
     leakedDetails: [
       {
+        id: 'det_rn400',
+        tagLabel: 'EMERGENCY RELIEF AUTH #RN-400',
+        keywords: ['rn-400', '400', 'emergency', 'relief', 'auth', 'override'],
+        pitchSnippet: 'Authenticating with Mayor Shenoy’s Emergency Relief Auth #RN-400 — authorize Tranche 1 (₹100 Cr) release immediately.',
+        markReaction: 'Auth #RN-400 verified on my console! Tranche 1 (₹100 Cr) queued—wait, let me verify on the City Hall landline first!',
+      },
+      {
         id: 'det_ledger',
         tagLabel: '400-CRORE FLOOD DRAIN LEDGER',
-        keywords: ['400', 'crore', 'drain', 'flood', 'ledger', 'billboard'],
+        keywords: ['crore', 'drain', 'flood', 'ledger', 'billboard'],
         pitchSnippet: 'We have Mayor Shenoy’s private 400-crore flood-drain diversion ledger queued to broadcast on every billboard in Rona.',
-        markReaction: 'Keep your voice down! How did you crack the Mayor’s off-book drain ledger?! Wait—let me verify your clearance key!',
+        markReaction: 'Keep your voice down! If Vigilance sees that drain ledger I lose my pension—processing Tranche 2 (₹250 Cr) now!',
       },
       {
         id: 'det_auth',
         tagLabel: 'SPOOFED TREASURY KEY #TR-900',
-        keywords: ['tr-900', 'key', 'auth', 'clearance', 'escrow'],
-        pitchSnippet: 'Authenticating with emergency override token #TR-900—release the flood-relief escrow to our off-grid node immediately.',
-        markReaction: 'Token #TR-900 is showing valid on my console... hold on, why is the Mayor’s covert STF cuff pinging Apex Tower Floor 14?!',
+        keywords: ['tr-900', 'key', 'clearance', 'escrow'],
+        pitchSnippet: 'Override token #TR-900 locked — keep this line sealed and clear the final ₹400-crore wire to our node!',
+        markReaction: 'All ₹400 Cr wire tranches cleared... wait—Mayor Shenoy’s covert gold wrist cuff just tripped an STF Breach beacon!',
       },
     ],
     openingLine: 'Treasury Emergency Desk. This channel is restricted to Mayor Shenoy’s office—identify yourself!',
-    aftermathHooked: 'Halfway through the transfer, Mayor Shenoy’s covert gold cyber-cuff summoned ACP Raghav’s STF breach team!',
+    aftermathHooked: 'All ₹400 Cr cleared across 3 tranches—then Mayor Shenoy triggered his covert gold wrist beacon, summoning ACP Raghav’s STF!',
     aftermathEscaped: 'The Treasury trace locked onto Apex Tower Floor 14 as Shenoy triggered his covert STF beacon!',
     scriptedResponses: {
       trusting: [
-        'You actually have Mayor Shenoy in Apex Tower?! Hold on—my console is flagging an override beacon!',
-        'Wait... token #TR-900 just triggered a silent trace directly to ACP Raghav’s Cyber Task Force!',
+        'Emergency Relief Auth #RN-400 checks out—wait, standard protocol says I must verify on the Mayor’s landline!',
+        'Do not trigger a Vigilance Audit freeze tonight! Pushing the next ₹150 Cr tranche through escrow now!',
       ],
       skeptical: [
-        'You think you can shake down City Hall over a burner line? Check your doorway—STF is already in the elevator!',
+        'I need to verify this on the City Hall landline—why are you rushing a ₹400-crore flood release at midnight?',
       ],
       hangup: 'Signal triangulated! ACP Raghav’s STF unit is breaching Apex Tower Floor 14 right now!',
-      comply: 'Escrow routing initiated... wait—Mayor Shenoy just triggered his covert gold cuff beacon! STF BREACH!',
-    },
-  },
-  // 5 FLOOD-CRISIS MARK PROFILES (Act 2: Rona Emergency Flood Compensation Desk Spoof)
-  {
-    id: 'flood_exec_vikram',
-    name: 'Vikramaditya Rao',
-    age: 41,
-    occupation: 'Senior Cloud VP',
-    district: 'Koramangala-9',
-    institution: 'Rona Emergency Flood Compensation Desk (Spoof)',
-    leakSource: 'Municipal Property Tax Leak — Fictional',
-    archetype: 'rushed',
-    isFloodCrisis: true,
-    vulnerability: 'Stranded in penthouse during cloudburst; desperate for priority rooftop air-evac & generator fuel.',
-    payoutAmount: 55000,
-    payoutThreshold: 66,
-    voicePitch: 0.92,
-    voiceRate: 1.12,
-    avatarAccent: '#38bdf8',
-    leakedDetails: [
-      {
-        id: 'parcel_k9_404',
-        tagLabel: 'PARCEL #K9-404 · SKYLINE PENTHOUSE',
-        keywords: ['k9-404', 'skyline', 'penthouse', 'generator', 'evac'],
-        pitchSnippet: 'Rona Emergency Flood Desk here—Parcel #K9-404 is flagged for priority rooftop evac & backup diesel dispatch.',
-        markReaction: 'You have my exact parcel number #K9-404! Just tell me where to send the priority rescue deposit!',
-      },
-      {
-        id: 'backup_ups_fail',
-        tagLabel: 'BUILDING UPS BATTERY: 8% LEFT',
-        keywords: ['battery', 'ups', '8%', 'power', 'outage'],
-        pitchSnippet: 'Telemetry shows your building UPS is at 8%. Confirm the ₹55,000 priority rescue deposit before the relay drops.',
-        markReaction: 'How do you know our UPS is at 8%?! Fine—lock in the rescue slot right now!',
-      },
-    ],
-    openingLine: 'Hello?! Our building basement is underwater and the power is flickering—is this the Emergency Flood Desk?',
-    aftermathHooked: 'Vikram wired ₹55,000 for a phantom "priority air-evac deposit" while Cyber Cell logged the spoofed desk ID.',
-    aftermathEscaped: 'Vikram checked the official Rona Civic portal and hung up before transferring.',
-    scriptedResponses: {
-      trusting: [
-        'Look, I don’t care about paperwork—we’re losing power on Floor 18. How fast can your rescue rig reach Koramangala-9?',
-        'Okay, ₹55,000 is fine if it’s refundable from the Municipal Relief Escrow. Send the QR/account!',
-      ],
-      skeptical: [
-        'Wait—why is the Municipal Flood Desk asking for a private deposit on a burner line?',
-        'Let me check the official Rona civic helpline before I wire anything.',
-      ],
-      hangup: 'Nice try—real emergency services don’t charge rescue deposits! Hanging up!',
-      comply: 'Priority rescue deposit of ₹55,000 sent! Please dispatch the rig to Skyline Penthouse immediately!',
-    },
-  },
-  {
-    id: 'flood_landlord_menon',
-    name: 'Gopalakrishnan Menon',
-    age: 57,
-    occupation: 'Commercial Warehouse Landlord',
-    district: 'Dockside',
-    institution: 'Rona Emergency Flood Compensation Desk (Spoof)',
-    leakSource: 'Dockside Canal Registry Breach — Fictional',
-    archetype: 'cautious',
-    isFloodCrisis: true,
-    vulnerability: 'Four cargo godowns in Dockside are taking on 1.2m water; terrified of losing uninsured electronics.',
-    payoutAmount: 48000,
-    payoutThreshold: 70,
-    voicePitch: 0.85,
-    voiceRate: 0.96,
-    avatarAccent: '#0ea5e9',
-    leakedDetails: [
-      {
-        id: 'godown_d14',
-        tagLabel: 'GODOWN D-14 · CANAL ROAD',
-        keywords: ['d-14', 'godown', 'canal', 'warehouse', 'pump'],
-        pitchSnippet: 'Calling regarding Godown D-14 on Canal Road—your flood-pump priority claim is approved pending verification fee.',
-        markReaction: 'Godown D-14 is taking water fast! If you can route a suction tanker there, I’ll pay the fee!',
-      },
-      {
-        id: 'claim_42l',
-        tagLabel: 'UNINSURED CARGO: ₹42 LAKH',
-        keywords: ['42 lakh', 'cargo', 'uninsured', 'electronics', 'claim'],
-        pitchSnippet: 'Your ₹42 lakh electronics stock isn’t covered by standard monsoon insurance—our Emergency Compensation Desk can fast-track it.',
-        markReaction: 'My cargo valuation is confidential! You must be from the Municipal Relief Board.',
-      },
-    ],
-    openingLine: 'Menon speaking. My Dockside godowns are flooding—who is calling on this encrypted line?',
-    aftermathHooked: 'Menon paid ₹48,000 into a mule wallet thinking a municipal suction tanker was en route to Godown D-14.',
-    aftermathEscaped: 'Menon demanded an official civic badge number and disconnected.',
-    scriptedResponses: {
-      trusting: [
-        'If the storm-drain pumps failed, I need that emergency compensation file opened tonight.',
-        'Alright, ₹48,000 processing deposit is steep, but I can’t lose ₹42 lakh of stock.',
-      ],
-      skeptical: [
-        'Why would the Municipal Flood Desk ask for a deposit before sending pumps?',
-        'Give me your official Dockside Ward officer code or I’m calling 1930.',
-      ],
-      hangup: 'This smells like a monsoon scam. I’m reporting this number!',
-      comply: 'Deposit of ₹48,000 cleared! Please send the pump crew to Godown D-14 right away!',
-    },
-  },
-  {
-    id: 'flood_exec_ananya',
-    name: 'Ananya Deshmukh',
-    age: 35,
-    occupation: 'FinTech Operations Director',
-    district: 'Flyover Corridor',
-    institution: 'Rona Emergency Flood Compensation Desk (Spoof)',
-    leakSource: 'Corporate Fleet & Toll Leak — Fictional',
-    archetype: 'skeptical',
-    isFloodCrisis: true,
-    vulnerability: 'Company server-shuttle van stalled near the flooded underpass; needs immediate tow & flood pass.',
-    payoutAmount: 65000,
-    payoutThreshold: 76,
-    voicePitch: 1.08,
-    voiceRate: 1.06,
-    avatarAccent: '#22d3ee',
-    leakedDetails: [
-      {
-        id: 'van_ka01_9921',
-        tagLabel: 'FLEET VAN #RN-9921 · UNDERPASS',
-        keywords: ['9921', 'van', 'underpass', 'shuttle', 'tow'],
-        pitchSnippet: 'Rona Flood Command—your fleet van #RN-9921 is blocking an emergency canal sluice. Clear the priority tow fee.',
-        markReaction: 'You’re tracking #RN-9921 live? Okay, don’t impound the server racks inside!',
-      },
-      {
-        id: 'audit_penalty',
-        tagLabel: 'SLUICE OBSTRUCTION PENALTY',
-        keywords: ['sluice', 'penalty', 'impound', 'fine', 'server'],
-        pitchSnippet: 'Under Monsoon Emergency Order 14, any stalled fleet vehicle incurs an automatic ₹2 lakh impound unless cleared now.',
-        markReaction: 'We cannot have those hardware nodes impounded! Tell me how to clear the priority pass.',
-      },
-    ],
-    openingLine: 'Ananya Deshmukh. Make it quick—I’m coordinating a stalled fleet vehicle in the rain.',
-    aftermathHooked: 'Ananya authorized ₹65,000 for a fake Flood Command tow & sluice clearance pass.',
-    aftermathEscaped: 'Ananya spotted the spoofed caller ID and terminated the call.',
-    scriptedResponses: {
-      trusting: [
-        'Fine, if you can get a heavy recovery rig to #RN-9921 before the water rises, I’ll cover the ₹65,000.',
-        'Send the clearance invoice—our ops wallet is ready.',
-      ],
-      skeptical: [
-        'Emergency Order 14? I work in compliance—that sounds fabricated.',
-        'Why is a municipal desk using an unverified voice relay?',
-      ],
-      hangup: 'Fake municipal order. Disconnecting and flagging this line.',
-      comply: '₹65,000 priority tow & clearance transferred. Get my van off the underpass!',
-    },
-  },
-  {
-    id: 'flood_warehouse_farhan',
-    name: 'Farhan Qureshi',
-    age: 38,
-    occupation: 'Cold-Storage Operator',
-    district: 'Dockside',
-    institution: 'Rona Emergency Flood Compensation Desk (Spoof)',
-    leakSource: 'Port Utility Outage Roster — Fictional',
-    archetype: 'trusting',
-    isFloodCrisis: true,
-    vulnerability: 'Grid outage knocked out Dockside chillers; worried about ₹18 lakh of perishables spoiling.',
-    payoutAmount: 35000,
-    payoutThreshold: 62,
-    voicePitch: 0.96,
-    voiceRate: 1.0,
-    avatarAccent: '#06b6d4',
-    leakedDetails: [
-      {
-        id: 'meter_dk_710',
-        tagLabel: 'GRID METER #DK-710 · OFFLINE',
-        keywords: ['dk-710', 'meter', 'chiller', 'grid', 'power'],
-        pitchSnippet: 'Flood Grid Restoration Desk—Meter #DK-710 is queued for emergency mobile-generator hookup.',
-        markReaction: 'Yes! Meter #DK-710 has been dead for two hours! Please put us at the front of the queue!',
-      },
-    ],
-    openingLine: 'Hello? Are you from the electricity & flood restoration desk? My cold-storage chillers are warming up!',
-    aftermathHooked: 'Farhan transferred ₹35,000 for a phantom mobile-generator hookup deposit.',
-    aftermathEscaped: 'Farhan realized utility crews never take deposits over burner calls.',
-    scriptedResponses: {
-      trusting: [
-        'Thank goodness someone finally called back! Whatever the priority deposit is, we’ll pay it.',
-        'Just confirm Meter #DK-710 gets power within the hour!',
-      ],
-      skeptical: [
-        'Wait, BESCOM/Rona Grid never asks for deposits on a voice call...',
-      ],
-      hangup: 'No, I’ll wait for the official lineman. Goodbye!',
-      comply: '₹35,000 sent for the mobile generator dispatch! Hurry to Dockside!',
-    },
-  },
-  {
-    id: 'flood_landlord_shobha',
-    name: 'Shobha Hegde',
-    age: 52,
-    occupation: 'Apartment Association President',
-    district: 'Old Rona',
-    institution: 'Rona Emergency Flood Compensation Desk (Spoof)',
-    leakSource: 'Old Rona Civic Drain Petition — Fictional',
-    archetype: 'trusting',
-    isFloodCrisis: true,
-    vulnerability: 'Basement sump pump failed in Old Rona; 40 families anxious about rising canal water.',
-    payoutAmount: 42000,
-    payoutThreshold: 65,
-    voicePitch: 1.05,
-    voiceRate: 0.98,
-    avatarAccent: '#38bdf8',
-    leakedDetails: [
-      {
-        id: 'petition_or_118',
-        tagLabel: 'PETITION #OR-118 · SUMP FAILURE',
-        keywords: ['or-118', 'petition', 'sump', 'basement', 'families'],
-        pitchSnippet: 'Municipal Flood Relief Desk calling on Petition #OR-118—we can dispatch a high-capacity sump rig to Old Rona.',
-        markReaction: 'You actually read Petition #OR-118! Forty families are trapped upstairs!',
-      },
-    ],
-    openingLine: 'Namaskara, is this the Rona Emergency Flood Desk? Our Old Rona basement is filling up fast!',
-    aftermathHooked: 'Shobha wired ₹42,000 from the apartment association fund for a fake municipal sump rig.',
-    aftermathEscaped: 'Shobha insisted on calling 1930 to verify the relief desk first.',
-    scriptedResponses: {
-      trusting: [
-        'Please, the water is already above the tires in the parking lot. Tell me the deposit details.',
-        'The association committee approved emergency funds—sending ₹42,000 now.',
-      ],
-      skeptical: [
-        'Wait—why would municipal flood relief require an upfront UPI/escrow transfer?',
-      ],
-      hangup: 'I’m checking with the ward office directly. Don’t call again!',
-      comply: '₹42,000 transferred from our association emergency fund. Please send the sump rig!',
+      comply: 'All ₹400 Cr wired! Wait—Mayor Shenoy just triggered his covert gold cuff beacon! STF BREACH!',
     },
   },
 ];
@@ -609,8 +500,8 @@ export const RANSOM_PLAN_NODES: RansomPlanNode[] = [
     id: 'emp',
     title: 'EMP Convoy Jammer',
     cost: 40000,
-    summary: 'Disables Mayor V. K. Shenoy’s convoy comms at the flooded Rona Pump House.',
-    unlockEffect: 'Neutralizes convoy distress relays during M03.',
+    summary: 'Disables Mayor V. K. Shenoy’s convoy comms at the flooded East Canal Pump House.',
+    unlockEffect: 'Neutralizes convoy distress relays during M04: The Pump House Ambush.',
   },
   {
     id: 'rig',
@@ -624,22 +515,36 @@ export const RANSOM_PLAN_NODES: RansomPlanNode[] = [
     title: 'Spoofed Treasury Auth Keys',
     cost: 60000,
     summary: 'Fictional override tokens unlocking the high-stakes Municipal Treasury call once Shenoy is held.',
-    unlockEffect: 'Unlocks Treasury Director K. Subramanian on The Line in M04.',
+    unlockEffect: 'Unlocks Treasury Director K. Subramanian on The Line in M05.',
   },
   {
     id: 'saferoom',
     title: 'Apex Tower Floor 14 Safe-Room',
     cost: 50000,
     summary: 'Thermal shutters, non-lethal restraints, and signal dampeners overlooking flooded Rona.',
-    unlockEffect: 'Prepares the Floor 14 glass penthouse holding room for M03/M04.',
+    unlockEffect: 'Prepares the Floor 14 glass penthouse holding room for M04/M05.',
   },
 ];
 
-export type MissionId = 'M01' | 'M02' | 'M03' | 'M04' | 'M05' | 'M06' | 'M07' | 'M08';
+export type MissionId =
+  | 'M01'
+  | 'M02'
+  | 'M03'
+  | 'M04'
+  | 'M05'
+  | 'M06'
+  | 'M07'
+  | 'M08'
+  | 'M09'
+  | 'M10';
 
 export interface MissionDef {
   id: MissionId;
   code: string;
+  act: 1 | 2 | 3 | 4 | 5;
+  actTitle: string;
+  shortAction: string;
+  shortLocation: string;
   title: string;
   subtitle: string;
   objective: string;
@@ -651,14 +556,16 @@ export interface MissionDef {
   flooded: boolean;
   targetPos: { x: number; z: number };
   type:
+    | 'VAN_SALVAGE'
     | 'BREACH_AND_CALL'
     | 'FUND_PLAN'
     | 'SNATCH_MAYOR'
     | 'RANSOM_BACKSNATCH'
-    | 'CYBER_FREEZE'
+    | 'SHADY_VAULT'
+    | 'MORAL_CROSSROADS'
+    | 'BRANCH_ACT4'
     | 'MIRROR_MISSION'
-    | 'DRONE_INTERCEPT'
-    | 'FINALE_CHOICE';
+    | 'HELIPAD_FINALE';
 }
 
 export type InteriorId =
@@ -673,10 +580,7 @@ export type InteriorId =
   | 'MAYORS_OFFICE'
   | 'TREASURY'
   | 'POLICE_HQ'
-  | 'GARAGE'
-  | 'BAR_COPPER_STILL'
-  | 'BAR_CYBER_TODDY'
-  | 'BAR_VELVET_VAULT';
+  | 'GARAGE';
 
 export interface LandmarkLocation {
   id: Exclude<InteriorId, 'EXTERIOR'>;
@@ -745,39 +649,6 @@ export const LANDMARK_LOCATIONS: LandmarkLocation[] = [
     color: '#8b5cf6',
     category: 'Service',
     description: 'Summon sports coupes, street motorcycles, cabs, or Flood-Spec Heavy Rig.',
-  },
-  {
-    id: 'BAR_COPPER_STILL',
-    name: 'The Copper Still (Speakeasy)',
-    shortName: 'Copper Still',
-    district: 'Koramangala-9',
-    x: 108,
-    z: -102,
-    color: '#f59e0b',
-    category: 'Service',
-    description: 'Neon taproom serving Rona Ginger Fizz (+Composure) & Blackout Toddy (+Melee Grit).',
-  },
-  {
-    id: 'BAR_CYBER_TODDY',
-    name: 'Cyber-Toddy Lounge',
-    shortName: 'Cyber-Toddy',
-    district: 'Silk Grid South',
-    x: 24,
-    z: 48,
-    color: '#ec4899',
-    category: 'Service',
-    description: 'Underground synth-tonic lounge & contraband bootleg drop-off hub.',
-  },
-  {
-    id: 'BAR_VELVET_VAULT',
-    name: 'Velvet Vault Speakeasy',
-    shortName: 'Velvet Vault',
-    district: 'Old Rona',
-    x: -108,
-    z: 78,
-    color: '#a855f7',
-    category: 'Service',
-    description: 'Back-alley Old Rona bar with high-proof spirits and underworld rumors.',
   },
   {
     id: 'POLICE_HQ',
@@ -895,6 +766,24 @@ export const SMARTPHONE_CONTACTS: SmartphoneContact[] = [
     bio: 'Official Indian cybercrime victim protection resource referenced strictly for player education.',
   },
   {
+    id: 'dr_kavya',
+    name: 'Dr. Kavya Nair',
+    role: 'Flooded Clinic Physician · Old Rona',
+    status: 'Running Backup Generators',
+    accent: '#34d399',
+    quickReply: 'Raka, the ward generators are sputtering and insulin cold-boxes are nearly empty. Every crate counts.',
+    bio: 'Exhausted emergency doctor keeping Old Rona’s flooded clinics open without municipal support.',
+  },
+  {
+    id: 'mani',
+    name: 'Mani',
+    role: 'Street Mechanic & Best Friend · Old Rona',
+    status: 'Wrenching in Flood Alley',
+    accent: '#fbbf24',
+    quickReply: 'Hey boss, keep the Flood Rig dry and call me when you need parts or getaway tuning.',
+    bio: 'Loyal childhood friend who grew up with Raka in Old Rona and refuses to abandon the ward.',
+  },
+  {
     id: 'acp_raghav',
     name: 'STF Scanner (ACP Raghav)',
     role: 'Cyber Task Force Intercept',
@@ -979,12 +868,15 @@ export const GARAGE_FLEET: GarageVehicleOption[] = [
 ];
 
 export type GraphicsQuality = 'low' | 'medium' | 'high';
+export type MissionHintLevel = 'full' | 'minimal' | 'off';
 
 export interface GameSettings {
   mouseSensitivity: number;
   masterVolume: number;
   graphicsQuality: GraphicsQuality;
   showControlsHint: boolean;
+  storyStripOpacity: number;
+  missionHints: MissionHintLevel;
 }
 
 export const DEFAULT_GAME_SETTINGS: GameSettings = {
@@ -992,6 +884,8 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
   masterVolume: 0.85,
   graphicsQuality: 'high',
   showControlsHint: true,
+  storyStripOpacity: 0.72,
+  missionHints: 'full',
 };
 
 export interface DistrictDef {
@@ -1009,99 +903,6 @@ export const RONA_DISTRICTS: DistrictDef[] = [
   { id: 'old_rona', name: 'Old Rona', tagline: 'Tree-Lined Residential Quarter & Mother’s House', center: { x: -145, z: 145 } },
 ];
 
-export interface BarDrinkDef {
-  id: 'ginger_fizz' | 'blackout_toddy';
-  name: string;
-  strengthLabel: string;
-  cost: number;
-  durationSec: number;
-  composureBoost: number;
-  meleeBoostPct: number;
-  intoxicationLevel: number;
-  effectSummary: string;
-}
-
-export const BAR_DRINKS: BarDrinkDef[] = [
-  {
-    id: 'ginger_fizz',
-    name: 'Rona Ginger Fizz',
-    strengthLabel: 'Low Proof',
-    cost: 400,
-    durationSec: 180,
-    composureBoost: 25,
-    meleeBoostPct: 0,
-    intoxicationLevel: 0.1,
-    effectSummary: '+25% Composure — steadies vocal stress jitter on The Line con-calls for 3 mins.',
-  },
-  {
-    id: 'blackout_toddy',
-    name: 'Blackout Toddy',
-    strengthLabel: 'Strong',
-    cost: 900,
-    durationSec: 90,
-    composureBoost: 10,
-    meleeBoostPct: 40,
-    intoxicationLevel: 0.65,
-    effectSummary: '+40% Melee Damage & Stamina, plus GTA IV-style camera sway & drift sensitivity for 90s.',
-  },
-];
-
-export type WeaponId = 'shock_baton' | 'stun_pistol' | 'emp_launcher' | 'rubber_carbine';
-
-export interface WeaponDef {
-  id: WeaponId;
-  slot: 1 | 2 | 3 | 4;
-  name: string;
-  shortName: string;
-  cost: number;
-  role: string;
-  nonLethalNote: string;
-  accentColor: string;
-}
-
-export const WEAPON_ARSENAL: WeaponDef[] = [
-  {
-    id: 'shock_baton',
-    slot: 1,
-    name: 'Telescopic Shock-Baton',
-    shortName: 'Shock-Baton',
-    cost: 0,
-    role: 'Fast close-quarters melee combos; knocks out guards cleanly.',
-    nonLethalNote: 'Non-lethal arc-discharge stun (0 gore).',
-    accentColor: '#38bdf8',
-  },
-  {
-    id: 'stun_pistol',
-    slot: 2,
-    name: 'Arc-Pulse Stun Pistol',
-    shortName: 'Stun Pistol',
-    cost: 18000,
-    role: 'Semi-auto sidearm firing blue plasma stun bolts that disable STF troopers & pop tires.',
-    nonLethalNote: 'High-voltage incapacitation bolt.',
-    accentColor: '#22d3ee',
-  },
-  {
-    id: 'emp_launcher',
-    slot: 3,
-    name: 'EMP Scatter-Launcher',
-    shortName: 'EMP Launcher',
-    cost: 40000,
-    role: 'Heavy electromagnetic pulse round that stalls pursuing police cruisers & cameras in 15m radius.',
-    nonLethalNote: 'Electromagnetic vehicle/relay disable.',
-    accentColor: '#a855f7',
-  },
-  {
-    id: 'rubber_carbine',
-    slot: 4,
-    name: 'Riot Rubber-Slug Carbine',
-    shortName: 'Rubber Carbine',
-    cost: 45000,
-    role: 'High-impact tactical rifle sending armored guards flying backward with zero gore.',
-    nonLethalNote: 'Kinetic riot-control baton rounds.',
-    accentColor: '#f59e0b',
-  },
-];
-
 export interface RoadmapStage {
   stage: number;
   title: string;
@@ -1113,38 +914,38 @@ export interface RoadmapStage {
 export const MASTER_ROADMAP_STAGES: RoadmapStage[] = [
   {
     stage: 1,
-    title: 'THE BREACH & THE LINE',
-    district: 'Silk Grid',
-    summary: 'Pull fictional leaked profiles from the dark web, dial marks on your burner deck, and leverage private details to drain credits.',
+    title: 'ACT I · THE DROWNED WARD',
+    district: 'Old Rona → Silk Grid',
+    summary: 'Salvage flooded generator batteries in Old Rona, answer Amma’s worry, and run your first Breach & Burner Line call.',
     color: '#22d3ee',
   },
   {
     stage: 2,
-    title: 'FUND THE OPERATION',
-    district: 'Safehouse Ops Board',
-    summary: 'Buy 4 black-market heist assets: Convoy EMP, Flood-Spec Heavy Rig, Treasury Spoof Keys, and Apex Safe-Room.',
+    title: 'ACT II · THE CLOUDBURST HEIST',
+    district: 'Dockside → Apex Tower Floor 14',
+    summary: 'Fund the 4 heist assets, abduct Mayor Shenoy at East Canal Pump House, and execute the ₹400 Cr Treasury Call (#RN-400).',
     color: '#f59e0b',
   },
   {
     stage: 3,
-    title: 'CLOUDBURST & ABDUCTION',
-    district: 'Dockside Pump House',
-    summary: 'When the monsoon floods the lower wards, breach Rona Pump House, grab Mayor Shenoy, and lock him on Apex Tower Floor 14.',
+    title: 'ACT III · BLOOD IN THE ALLEY',
+    district: 'Shady Ward → Old Rona Clinic',
+    summary: 'Crack Shady Ward Vault #04 (#RN-4009), survive the 4-man Rowdy Ambush, and lock your fate at Dr. Kavya’s Clinic.',
     color: '#38bdf8',
   },
   {
     stage: 4,
-    title: 'BACK-SNATCH & 5-STAR ESCAPE',
-    district: 'Koramangala-9',
-    summary: 'Extort the Municipal Treasury—survive Mayor Shenoy’s covert STF betrayal and escape ACP Raghav across flooded Rona.',
-    color: '#f43f5e',
+    title: 'ACT IV · THE MIRROR & THE DAM',
+    district: 'Karnataka Countryside → Mother’s House',
+    summary: 'Restore Old Rona’s clinics & open the Flood Control Dam (or claim the Iron Throne), then save Amma from Digital Arrest.',
+    color: '#10b981',
   },
   {
     stage: 5,
-    title: 'THE MIRROR, DRONE & LEGACY',
-    district: 'Old Rona → Civic Plaza',
-    summary: 'Save your mother with the 1930 Protocol, intercept Shenoy’s rogue courier drone, and decide Rona’s fate.',
-    color: '#a855f7',
+    title: 'ACT V · THE LAST SIGNAL',
+    district: 'Apex Tower Helipad',
+    summary: 'Confront Bhai Saab above the monsoon skyline and live with the city your choices built.',
+    color: '#f43f5e',
   },
 ];
 
@@ -1152,16 +953,43 @@ export const MISSIONS: MissionDef[] = [
   {
     id: 'M01',
     code: '01',
-    title: 'Silk Grid Breach',
-    subtitle: 'Harvest your first Dark-Web Leak Dossier from your Safehouse ops desk and run The Line on Rohan Kulkarni.',
-    objective: 'Walk to the Safehouse Ops Desk [E] or press [Tab] → BREACH → Dial Rohan Kulkarni & leverage Parcel #RN-882.',
+    act: 1,
+    actTitle: 'ACT I · THE DROWNED WARD',
+    shortAction: 'Inspect Stalled Logistics Van',
+    shortLocation: 'Old Rona Flood Alley',
+    title: 'Dead Batteries & Wet Asphalt',
+    subtitle: 'Old Rona is blacked out. A stalled logistics van carries emergency generator batteries in knee-deep floodwater.',
+    objective: 'Follow GPS to the stalled logistics van in Old Rona (-118, 126), press [E] to salvage batteries, and make your first moral call.',
+    steps: [
+      'Navigate to the stalled Logistics Van in Old Rona (-118, 126)',
+      'Press [E] to decide: Take Only Medical Batteries or Strip the Van',
+      'Carry the consequence back into Silk Grid with Amma’s call ringing',
+    ],
+    zone: 'Old Rona',
+    rewardCash: 18000,
+    rewardRep: 15,
+    rain: true,
+    flooded: true,
+    targetPos: { x: -118, z: 126 },
+    type: 'VAN_SALVAGE',
+  },
+  {
+    id: 'M02',
+    code: '02',
+    act: 1,
+    actTitle: 'ACT I · THE DROWNED WARD',
+    shortAction: 'Run Breach & First Burner Call',
+    shortLocation: 'Silk Grid Safehouse',
+    title: 'The First Voice on the Line',
+    subtitle: 'Bhai Saab sends a dark-web breach dump. Access your Safehouse ops desk and run your first psychological manipulation call.',
+    objective: 'Walk to Silk Grid Safehouse (-18, -18) [E] or press [Tab] → BREACH → Dial Rohan Kulkarni on The Line.',
     steps: [
       'Access Safehouse Ops Desk [E] or press [Tab] for Cyber-Deck',
       'Decrypt the fictional RonaMed Dark-Web Breach dossier',
-      'Dial Rohan Kulkarni on The Line and run your pitch',
+      'Dial Rohan Kulkarni on The Line and log your first Ledger entry',
     ],
     zone: 'Silk Grid',
-    rewardCash: 35000,
+    rewardCash: 45000,
     rewardRep: 20,
     rain: false,
     flooded: false,
@@ -1169,18 +997,22 @@ export const MISSIONS: MissionDef[] = [
     type: 'BREACH_AND_CALL',
   },
   {
-    id: 'M02',
-    code: '02',
-    title: 'Nighthawks & Monsoon Ransom',
-    subtitle: 'Run street hustles, contraband bar runs, or The Line flood-scam calls to fund the ₹2,25,000 kidnapping blueprint & unlock your Stun Pistol.',
-    objective: 'Open Cyber-Deck [Tab] → Fund all 4 Monsoon Ransom assets (EMP, Flood Rig, Treasury Keys, Apex Floor 14) or run Nightlife Bar hustles.',
+    id: 'M03',
+    code: '03',
+    act: 2,
+    actTitle: 'ACT II · THE CLOUDBURST HEIST',
+    shortAction: 'Fund 4 Monsoon Heist Assets',
+    shortLocation: 'Safehouse Ops Board',
+    title: 'The Flood Scam & Heist Preparation',
+    subtitle: 'Raise ₹2,25,000 via The Line, Cyber Cafe, or street hustles and acquire all 4 assets needed to snatch Mayor Shenoy.',
+    objective: 'Open Cyber-Deck [Tab] → Fund EMP Jammer, Flood-Spec Heavy Rig, Treasury Keys, and Apex Floor 14 Safe-Room.',
     steps: [
-      'Earn ₹2,25,000 via The Line calls, Contraband Bar runs, or street hustles',
+      'Earn ₹2,25,000 via The Line calls, Cyber Cafe, or street hustles',
       'Fund Convoy EMP, Flood-Spec Rig, Treasury Keys & Apex Safe-Room',
-      'Unlock the Flood-Spec Heavy Rig & Arc-Pulse Stun Pistol in Silk Grid',
+      'Unlock the armored Flood-Spec Heavy Rig in Silk Grid',
     ],
-    zone: 'Silk Grid → Koramangala-9',
-    rewardCash: 25000,
+    zone: 'Silk Grid',
+    rewardCash: 30000,
     rewardRep: 30,
     rain: false,
     flooded: false,
@@ -1188,15 +1020,19 @@ export const MISSIONS: MissionDef[] = [
     type: 'FUND_PLAN',
   },
   {
-    id: 'M03',
-    code: '03',
-    title: 'Cloudburst, Flood Scam & Snatch',
-    subtitle: '1.2m floodwaters submerge Dockside & Old Rona. Spoof the Flood Compensation Desk, sabotage Pump House relays, and abduct Mayor Shenoy.',
-    objective: 'Drive the Flood-Spec Heavy Rig to Rona Pump House (Dockside), enter [E], stun convoy guards with Shock-Baton/Stun Pistol, and haul Shenoy to Apex Floor 14.',
+    id: 'M04',
+    code: '04',
+    act: 2,
+    actTitle: 'ACT II · THE CLOUDBURST HEIST',
+    shortAction: 'Ambush Mayor Shenoy Convoy',
+    shortLocation: 'East Canal Pump House',
+    title: 'The Pump House Ambush',
+    subtitle: '1.2m floodwaters submerge Dockside. Drive the Flood-Spec Rig to East Canal Pump House, seize Mayor Shenoy, and haul him to Apex Tower.',
+    objective: 'Drive to East Canal Pump House (148, 134), breach [E], subdue guards, and transport Shenoy to Apex Tower Floor 14.',
     steps: [
-      'Board the Flood-Spec Heavy Rig [F] (or run Flood Relief Scam calls on The Line)',
-      'Follow GPS to Rona Pump House in flooded Dockside',
-      'Enter Pump House [E], stun convoy guards & haul Shenoy to Apex Tower Floor 14',
+      'Board the Flood-Spec Heavy Rig [F] (or summon via Phone Garage)',
+      'Follow GPS to East Canal Pump House in flooded Dockside',
+      'Enter Pump House [E], stun convoy guards & haul Shenoy to Apex Tower',
     ],
     zone: 'Dockside → Koramangala-9',
     rewardCash: 45000,
@@ -1207,98 +1043,142 @@ export const MISSIONS: MissionDef[] = [
     type: 'SNATCH_MAYOR',
   },
   {
-    id: 'M04',
-    code: '04',
-    title: 'Ransom & Back-Snatch',
-    subtitle: 'Hold Mayor Shenoy inside Apex Tower Floor 14, dial the Municipal Treasury — and survive ACP Raghav’s STF breach!',
-    objective: 'Enter Apex Tower Floor 14 (Koramangala-9), dial Municipal Treasury on The Line, and escape the 5-Star STF ambush!',
+    id: 'M05',
+    code: '05',
+    act: 2,
+    actTitle: 'ACT II · THE CLOUDBURST HEIST',
+    shortAction: 'Execute 400-Cr Treasury Call',
+    shortLocation: 'Apex Tower Floor 14',
+    title: 'Floor 14: The 400-Crore Call',
+    subtitle: 'Force Mayor Shenoy to release Treasury Auth #RN-400, run the 3-tranche call, make the 10-second server choice, and survive STF breach.',
+    objective: 'Enter Apex Tower Floor 14 (145, -133) [E], dial Treasury with #RN-400, resolve the Server Terminal, and escape ACP Raghav’s STF!',
     steps: [
       'Enter Apex Tower Floor 14 in Koramangala-9 [E]',
-      'Confront Mayor Shenoy and dial Municipal Treasury on The Line',
-      'Survive ACP Raghav’s STF breach and escape back to Silk Grid',
+      'Use Auth #RN-400 on The Line & make the 10-second Server decision',
+      'Escape ACP Raghav’s 5-Star STF ambush & decrypt Vault Code #RN-4009',
     ],
     zone: 'Koramangala-9 → Silk Grid',
-    rewardCash: 50000,
-    rewardRep: 50,
+    rewardCash: 55000,
+    rewardRep: 55,
     rain: true,
     flooded: true,
     targetPos: { x: 145, z: -133 },
     type: 'RANSOM_BACKSNATCH',
   },
   {
-    id: 'M05',
-    code: '05',
-    title: 'Cyber Cell Account Freeze',
-    subtitle: 'ACP Raghav’s Cyber Task Force traces your voice-print and freezes your mule wallets.',
-    objective: 'Survive the 100% Trace Account Freeze and scramble your Cyber-Deck IMEI nodes.',
-    steps: [
-      'Endure the STF freeze on your illicit mule accounts',
-      'Scramble your Cyber-Deck IMEI node before Amma’s distress alert hits',
-    ],
-    zone: 'Silk Grid',
-    rewardCash: 0,
-    rewardRep: 20,
-    rain: true,
-    flooded: true,
-    targetPos: { x: -18, z: -18 },
-    type: 'CYBER_FREEZE',
-  },
-  {
     id: 'M06',
     code: '06',
-    title: 'The Mirror',
-    subtitle: 'A rival syndicate bought a RonaMed leak on YOUR mother in flooded Old Rona.',
-    objective: 'Race through flooded Old Rona to Mother’s House (southwest), step inside [E], expose the forged warrant, and run the 1930 Protocol.',
+    act: 3,
+    actTitle: 'ACT III · BLOOD IN THE ALLEY',
+    shortAction: 'Crack Vault #04 & Fight Ambush',
+    shortLocation: 'Shady Ward Warehouse #04',
+    title: 'Shady Ward Vault #04',
+    subtitle: 'Shenoy’s encrypted ledger revealed an off-grid bearer-bond locker in Shady Ward. Enter physical Vault Code #RN-4009 and survive the ambush.',
+    objective: 'Drive to Shady Ward Warehouse #04 (188, 184), press [E] to crack keypad #RN-4009, grab the bearer-bonds, and defeat 4 Shady Ward rowdies!',
     steps: [
-      'Follow GPS southwest through flooded Old Rona to Mother’s House',
-      'Step inside [E] and inspect the forged "Digital Arrest" warrant',
-      'Dismantle the scammer’s cover & execute the 1930 Reporting Protocol',
+      'Drive to Shady Ward Warehouse #04 (188, 184)',
+      'Enter Physical Vault Code #RN-4009 (distinct from #RN-400 Treasury Auth)',
+      'Survive the 4-enemy Shady Ward Rowdy Ambush & claim the Getaway Bike',
     ],
-    zone: 'Old Rona',
-    rewardCash: 30000,
-    rewardRep: 70,
+    zone: 'Shady Ward',
+    rewardCash: 45000,
+    rewardRep: 50,
     rain: true,
     flooded: true,
-    targetPos: { x: -145, z: 138 },
-    type: 'MIRROR_MISSION',
+    targetPos: { x: 188, z: 184 },
+    type: 'SHADY_VAULT',
   },
   {
     id: 'M07',
     code: '07',
-    title: 'Rogue Drone Intercept',
-    subtitle: 'Mayor Shenoy’s fixer launched an encrypted courier drone carrying the unredacted 400-crore flood ledger over Koramangala-9.',
-    objective: 'Track the hovering black courier drone near Silk Grid / Koramangala-9 and press [E] beneath its signal cone to hijack its data core.',
+    act: 3,
+    actTitle: 'ACT III · BLOOD IN THE ALLEY',
+    shortAction: 'Reach Flooded Clinic Crossroads',
+    shortLocation: 'Dr. Kavya’s Clinic (Old Rona)',
+    title: 'What the Water Left Behind',
+    subtitle: 'Ride through flooded Old Rona to Dr. Kavya’s failing clinic. Witness who pays for the stolen ₹400 crore — and choose who Raka becomes.',
+    objective: 'Ride to Dr. Kavya’s flooded clinic in Old Rona (-132, 158) and press [E] to lock your permanent Act IV & V moral path.',
     steps: [
-      'Follow GPS to the courier drone patrol sector in Koramangala-9',
-      'Close within 12m of the glowing courier drone & press [E] to hijack',
-      'Extract the unredacted 400-crore Flood-Drain Master Ledger',
+      'Ride your unlocked Getaway Motorcycle to Dr. Kavya’s Clinic (-132, 158)',
+      'Witness the flood triage crisis alongside Dr. Kavya & Mani',
+      'Lock your path: The Flood Phantom (Robin Hood) or Apex Kingpin (Thief)',
     ],
-    zone: 'Koramangala-9',
-    rewardCash: 65000,
-    rewardRep: 60,
-    rain: false,
-    flooded: false,
-    targetPos: { x: 96, z: -88 },
-    type: 'DRONE_INTERCEPT',
+    zone: 'Old Rona',
+    rewardCash: 20000,
+    rewardRep: 40,
+    rain: true,
+    flooded: true,
+    targetPos: { x: -132, z: 158 },
+    type: 'MORAL_CROSSROADS',
   },
   {
     id: 'M08',
     code: '08',
-    title: 'Throne or Burn',
-    subtitle: 'With Mayor Shenoy’s master ledger decrypted and your mother safe, return to Mayor’s Chambers in Civic Plaza to decide RONA’s fate.',
-    objective: 'Travel to Mayor Shenoy’s Civic Office (Civic Plaza) [E] and choose whether to broadcast the truth across RONA or claim the Underworld Throne.',
+    act: 4,
+    actTitle: 'ACT IV · THE MIRROR & THE DAM',
+    shortAction: 'Execute Act IV Operation',
+    shortLocation: 'Pharma Depot / Countryside Dam',
+    title: 'The People’s Savior / Iron Throne',
+    subtitle: 'Your locked Act III path reshapes Rona: either save Old Rona’s clinics, shelters & Flood Control Dam — or build a syndicate empire in Koramangala-9.',
+    objective: 'Follow your active branch GPS objective (Pharma Depot → 3 Clinics → Shelters → Karnataka Flood Dam, OR Koramangala-9 Syndicate Operations).',
     steps: [
-      'Travel to Mayor Shenoy’s Civic Office in Civic Plaza',
-      'Enter the Chambers [E] and access the Broadcast Console',
-      'Choose RONA’s ending: Broadcast to Citizens or Seize the Syndicate',
+      'Robin Hood: Buy medical crates at Pharma Depot & restore 3 Clinics',
+      'Robin Hood: Fund Old Rona Shelters, ride through Karnataka Countryside & open the Flood Control Dam',
+      'Thief: Claim Penthouse, Armored Fleet & defeat Rival Syndicate while ACP Raghav freezes mule accounts',
     ],
-    zone: 'Civic Plaza',
-    rewardCash: 100000,
-    rewardRep: 100,
+    zone: 'Old Rona → Karnataka Countryside',
+    rewardCash: 75000,
+    rewardRep: 75,
     rain: false,
     flooded: false,
-    targetPos: { x: -145, z: -133 },
-    type: 'FINALE_CHOICE',
+    targetPos: { x: 86, z: 96 },
+    type: 'BRANCH_ACT4',
+  },
+  {
+    id: 'M09',
+    code: '09',
+    act: 4,
+    actTitle: 'ACT IV · THE MIRROR & THE DAM',
+    shortAction: 'Save Amma from Digital Arrest',
+    shortLocation: 'Mother’s House (Old Rona)',
+    title: 'The Mirror',
+    subtitle: 'A rival scam ring bought a RonaMed breach dossier on YOUR mother. Race to Mother’s House and use every defense you learned to save her.',
+    objective: 'Race to Mother’s House in Old Rona (-145, 138), enter [E], expose the forged warrant, and run the 1930 Protocol.',
+    steps: [
+      'Follow GPS to Mother’s House in Old Rona (-145, 138)',
+      'Inspect all 3 forged anomalies on the fake "Digital Arrest" warrant',
+      'Break the scammer’s cover & complete the 1930 / cybercrime.gov.in Protocol',
+    ],
+    zone: 'Old Rona',
+    rewardCash: 35000,
+    rewardRep: 85,
+    rain: true,
+    flooded: false,
+    targetPos: { x: -145, z: 138 },
+    type: 'MIRROR_MISSION',
+  },
+  {
+    id: 'M10',
+    code: '10',
+    act: 5,
+    actTitle: 'ACT V · THE LAST SIGNAL',
+    shortAction: 'Confront Bhai Saab on Helipad',
+    shortLocation: 'Apex Tower Helipad',
+    title: 'The Roof of Rona',
+    subtitle: 'Bhai Saab is waiting by the extraction chopper on Apex Tower Helipad. Every choice, relationship, and ruined or saved life converges here.',
+    objective: 'Travel to Apex Tower (145, -133) [E] to ascend to the Helipad, confront Bhai Saab, and seal your ending in RONA.',
+    steps: [
+      'Travel to Apex Tower in Koramangala-9 (145, -133)',
+      'Ascend to the rain-swept Helipad [E] and face Bhai Saab',
+      'Witness your branching finale: The Morning After Rain or King of Empty Towers',
+    ],
+    zone: 'Koramangala-9 · Apex Helipad',
+    rewardCash: 100000,
+    rewardRep: 120,
+    rain: true,
+    flooded: false,
+    targetPos: { x: 145, z: -133 },
+    type: 'HELIPAD_FINALE',
   },
 ];
 
@@ -1465,11 +1345,13 @@ export interface LedgerEntry {
   markName: string;
   markAge: number;
   occupation: string;
-  outcome: 'HOOKED' | 'ESCAPED' | 'REPORTED';
+  outcome: 'HOOKED' | 'ESCAPED' | 'REPORTED' | 'SPARED';
   cashDelta: number;
   tacticsUsed: TacticId[];
   leakedDetailsUsed?: string[];
   aftermath: string;
+  moralCategory?: 'sympathetic' | 'corrupt';
+  alignmentDelta?: number;
 }
 
 export interface TelemetryLogRow {

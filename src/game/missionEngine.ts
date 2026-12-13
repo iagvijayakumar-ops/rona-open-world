@@ -1,7 +1,7 @@
 /**
  * Centralized Mission State Machine & Psychological Inoculation Evaluator for SIGNAL ZERO: UNDERWORLD (RONA).
  * Pure, deterministic, UI-independent logic supporting:
- * - Campaign mission catalog validation (M01–M08)
+ * - Campaign mission catalog validation (M01–M10, 5-Act structure)
  * - Explicit lifecycle states: locked -> active -> checkpoint -> completed / failed -> restarted
  * - Primary & optional objectives, rewards, consequences, and save/load snapshot hydration
  * - 4-pillar narrative-integrated Educational Assessment Rubric for The Line & The Mirror
@@ -50,14 +50,16 @@ export interface ScenarioMasteryReport {
 }
 
 const OPTIONAL_OBJECTIVES: Record<MissionId, { id: string; label: string; bonusCash: number; bonusRep: number }> = {
-  M01: { id: 'opt_low_trace', label: 'Keep Trace below 35% during the first breach call', bonusCash: 5000, bonusRep: 10 },
-  M02: { id: 'opt_flood_rig', label: 'Fund the Flood-Spec Heavy Rig before the cloudburst', bonusCash: 6000, bonusRep: 12 },
-  M03: { id: 'opt_clean_snatch', label: 'Reach Apex Tower with vehicle health above 65%', bonusCash: 10000, bonusRep: 15 },
-  M04: { id: 'opt_clean_escape', label: 'Break Cyber STF Line of Sight without arrest', bonusCash: 15000, bonusRep: 20 },
-  M05: { id: 'opt_full_forensics', label: 'Spot all 3 warrant forgeries & stamp 3+ tactics', bonusCash: 12000, bonusRep: 25 },
-  M06: { id: 'opt_ghost_driver', label: 'Evade STF pursuit using side alleys & search breaks', bonusCash: 9000, bonusRep: 15 },
-  M07: { id: 'opt_fast_hijack', label: 'Hijack the courier drone before STF lockdown escalates', bonusCash: 12000, bonusRep: 18 },
-  M08: { id: 'opt_full_dossier', label: 'Arrive at Civic Plaza with 3+ reconstructed evidence clues', bonusCash: 20000, bonusRep: 30 },
+  M01: { id: 'opt_medical_only', label: 'Take only the medical clinic batteries and spare the stranded driver', bonusCash: 4000, bonusRep: 12 },
+  M02: { id: 'opt_low_trace', label: 'Keep Trace below 35% during the first breach call', bonusCash: 5000, bonusRep: 10 },
+  M03: { id: 'opt_flood_rig', label: 'Fund the Flood-Spec Heavy Rig before the cloudburst', bonusCash: 6000, bonusRep: 12 },
+  M04: { id: 'opt_clean_snatch', label: 'Reach Apex Tower with vehicle health above 65%', bonusCash: 10000, bonusRep: 15 },
+  M05: { id: 'opt_clean_escape', label: 'Break Cyber STF Line of Sight without arrest', bonusCash: 15000, bonusRep: 20 },
+  M06: { id: 'opt_vault_flawless', label: 'Crack Vault #04 on the first code attempt & survive the rowdies', bonusCash: 12000, bonusRep: 20 },
+  M07: { id: 'opt_fast_clinic', label: 'Reach Dr. Kavya’s flooded clinic without damaging the getaway bike', bonusCash: 8000, bonusRep: 15 },
+  M08: { id: 'opt_full_act4', label: 'Complete every Act IV branch objective before the storm breaks', bonusCash: 18000, bonusRep: 28 },
+  M09: { id: 'opt_full_forensics', label: 'Spot all 3 warrant forgeries & stamp 3+ tactics in The Mirror', bonusCash: 15000, bonusRep: 25 },
+  M10: { id: 'opt_helipad_legacy', label: 'Confront Bhai Saab with your full Ledger of Consequences', bonusCash: 25000, bonusRep: 35 },
 };
 
 export function getOptionalObjective(id: MissionId) {

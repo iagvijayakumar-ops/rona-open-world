@@ -324,6 +324,16 @@ export const HudControlCenter: React.FC<HudControlCenterProps> = ({
                     onChange: (v: number) =>
                       onChangeHud({ ...hud, magnificationIntensity: v }),
                   },
+                  {
+                    label: 'Story Strip Opacity',
+                    value: hud.storyStripOpacity ?? 0.72,
+                    min: 0.35,
+                    max: 0.95,
+                    step: 0.05,
+                    display: `${Math.round((hud.storyStripOpacity ?? 0.72) * 100)}%`,
+                    onChange: (v: number) =>
+                      onChangeHud({ ...hud, storyStripOpacity: v }),
+                  },
                 ] as const
               ).map((s) => (
                 <div key={s.label} className="space-y-1">
@@ -427,6 +437,9 @@ export const HudControlCenter: React.FC<HudControlCenterProps> = ({
                 {renderToggleChip('Vehicle Status', hud.playerInfo.vehicleStatus, () =>
                   toggleGroupFlag('playerInfo', 'vehicleStatus')
                 )}
+                {renderToggleChip('Grey Alignment', hud.playerInfo.alignment, () =>
+                  toggleGroupFlag('playerInfo', 'alignment')
+                )}
               </div>
             </div>
 
@@ -437,6 +450,9 @@ export const HudControlCenter: React.FC<HudControlCenterProps> = ({
               <div className="grid grid-cols-2 gap-1.5">
                 {renderToggleChip('Active Objective', hud.missionInfo.objective, () =>
                   toggleGroupFlag('missionInfo', 'objective')
+                )}
+                {renderToggleChip('Story Strip', hud.missionInfo.storyStrip, () =>
+                  toggleGroupFlag('missionInfo', 'storyStrip')
                 )}
                 {renderToggleChip('Progress Details', hud.missionInfo.progress, () =>
                   toggleGroupFlag('missionInfo', 'progress')

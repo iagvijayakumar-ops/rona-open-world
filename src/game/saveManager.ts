@@ -10,6 +10,18 @@ import {
 } from '../data/gameData';
 import type { WardrobeConfig } from './characterFactory';
 import { DEFAULT_VEHICLE_MODS, VehicleModConfig } from './jobSystem';
+import {
+  clampAlignment,
+  DiscountToken,
+  HouseholdState,
+  INITIAL_ALIGNMENT,
+  INITIAL_HOUSEHOLD_STATE,
+  MoralChoiceRecord,
+  StartingCreed,
+  StoryBeatEntry,
+  TacticalIntelCard,
+} from './alignmentSystem';
+import { CampaignBranchState, sanitizeCampaignState } from './campaignState';
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -44,6 +56,19 @@ export interface SaveDataV3 {
   vehicleMods: VehicleModConfig;
   unlockedEvidenceIds: string[];
   floodStage: number;
+  // Grey morality, prologue, variable-ratio intel & household triage extensions
+  alignment?: number;
+  startingCreed?: StartingCreed;
+  moralInjury?: number;
+  household?: HouseholdState;
+  discountTokens?: DiscountToken[];
+  tacticalIntelCards?: TacticalIntelCard[];
+  storyBacklog?: StoryBeatEntry[];
+  moralChoices?: MoralChoiceRecord[];
+  prologueCompleted?: boolean;
+  substationChoice?: 'clinic' | 'blackout' | null;
+  serverTerminalChoice?: 'broadcast_divert' | 'siphon_burn' | null;
+  campaignState?: CampaignBranchState;
 }
 
 /** Backward-compatible type alias */
@@ -130,11 +155,15 @@ function sanitizeVehicleMods(raw: unknown): VehicleModConfig {
 function sanitizeSettings(raw: unknown): GameSettings {
   if (!raw || typeof raw !== 'object') return { ...DEFAULT_GAME_SETTINGS };
   const rec = raw as Record<string, unknown>;
+  const missionHints =
+    rec.missionHints === 'minimal' || rec.missionHints === 'off' ? rec.missionHints : 'full';
   return {
     mouseSensitivity: Number(clampFinite(rec.mouseSensitivity, 0.4, 2.2, DEFAULT_GAME_SETTINGS.mouseSensitivity).toFixed(2)),
     masterVolume: Number(clampFinite(rec.masterVolume, 0, 1, DEFAULT_GAME_SETTINGS.masterVolume).toFixed(2)),
     graphicsQuality: normalizeGraphicsQuality(rec.graphicsQuality),
     showControlsHint: typeof rec.showControlsHint === 'boolean' ? rec.showControlsHint : DEFAULT_GAME_SETTINGS.showControlsHint,
+    storyStripOpacity: Number(clampFinite(rec.storyStripOpacity, 0.35, 0.95, DEFAULT_GAME_SETTINGS.storyStripOpacity).toFixed(2)),
+    missionHints,
   };
 }
 
@@ -198,6 +227,44 @@ export function migrateAndValidateSave(rawObj: unknown): { data: SaveDataV3; sou
       ? parsed.unlockedEvidenceIds.filter((x): x is string => typeof x === 'string').slice(0, 32)
       : ['ev_pump_log'],
     floodStage: Math.round(clampFinite(parsed.floodStage, 0, 5, 0)),
+    alignment: parsed.alignment !== undefined ? clampAlignment(Number(parsed.alignment)) : INITIAL_ALIGNMENT,
+    startingCreed:
+      parsed.startingCreed === 'flood_rebel' || parsed.startingCreed === 'apex_hustler'
+        ? parsed.startingCreed
+        : null,
+    moralInjury: Math.round(clampFinite(parsed.moralInjury, 0, 100, 0)),
+    household:
+      parsed.household && typeof parsed.household === 'object'
+        ? {
+            ammaHealth: Math.round(clampFinite((parsed.household as Record<string, unknown>).ammaHealth, 0, 100, INITIAL_HOUSEHOLD_STATE.ammaHealth)),
+            ammaTrust: Math.round(clampFinite((parsed.household as Record<string, unknown>).ammaTrust, 0, 100, INITIAL_HOUSEHOLD_STATE.ammaTrust)),
+            oldRonaRelief: Math.round(clampFinite((parsed.household as Record<string, unknown>).oldRonaRelief, 0, 100, INITIAL_HOUSEHOLD_STATE.oldRonaRelief)),
+            heistGearTier: Math.round(clampFinite((parsed.household as Record<string, unknown>).heistGearTier, 0, 3, INITIAL_HOUSEHOLD_STATE.heistGearTier)),
+            cyclesNeglected: Math.round(clampFinite((parsed.household as Record<string, unknown>).cyclesNeglected, 0, 20, 0)),
+          }
+        : { ...INITIAL_HOUSEHOLD_STATE },
+    discountTokens: Array.isArray(parsed.discountTokens)
+      ? (parsed.discountTokens as DiscountToken[]).slice(0, 16)
+      : [],
+    tacticalIntelCards: Array.isArray(parsed.tacticalIntelCards)
+      ? (parsed.tacticalIntelCards as TacticalIntelCard[]).slice(0, 16)
+      : [],
+    storyBacklog: Array.isArray(parsed.storyBacklog)
+      ? (parsed.storyBacklog as StoryBeatEntry[]).slice(0, 60)
+      : [],
+    moralChoices: Array.isArray(parsed.moralChoices)
+      ? (parsed.moralChoices as MoralChoiceRecord[]).slice(0, 40)
+      : [],
+    prologueCompleted: Boolean(parsed.prologueCompleted),
+    substationChoice:
+      parsed.substationChoice === 'clinic' || parsed.substationChoice === 'blackout'
+        ? parsed.substationChoice
+        : null,
+    serverTerminalChoice:
+      parsed.serverTerminalChoice === 'broadcast_divert' || parsed.serverTerminalChoice === 'siphon_burn'
+        ? parsed.serverTerminalChoice
+        : null,
+    campaignState: sanitizeCampaignState(parsed.campaignState),
   };
 
   return { data: migrated, sourceVersion: rawVersion };

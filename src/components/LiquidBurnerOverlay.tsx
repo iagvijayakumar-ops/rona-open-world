@@ -78,6 +78,12 @@ interface LiquidBurnerOverlayProps {
   onOpenGarage?: () => void;
   onOpenEvidence?: () => void;
   onOpenControlCenter?: () => void;
+  alignment?: number;
+  heat?: number;
+  canBribeStf?: boolean;
+  onBribeStf?: () => void;
+  onOpenHouseholdTriage?: () => void;
+  ammaHealth?: number;
 }
 
 type BurnerView = 'home' | 'safehouse' | 'messages';
@@ -125,6 +131,12 @@ export const LiquidBurnerOverlay: React.FC<LiquidBurnerOverlayProps> = ({
   onOpenGarage,
   onOpenEvidence,
   onOpenControlCenter,
+  alignment = -15,
+  heat = 0,
+  canBribeStf = false,
+  onBribeStf,
+  onOpenHouseholdTriage,
+  ammaHealth = 78,
 }) => {
   const [view, setView] = useState<BurnerView>('home');
   const [replyTarget, setReplyTarget] = useState<string>('bhai_saab');
@@ -328,8 +340,35 @@ export const LiquidBurnerOverlay: React.FC<LiquidBurnerOverlayProps> = ({
                 )}
               </div>
 
-              {(onOpenEvidence || onOpenControlCenter) && (
+              {(onOpenEvidence || onOpenControlCenter || onOpenHouseholdTriage) && (
                 <div className="grid grid-cols-2 gap-2">
+                  {onOpenHouseholdTriage && (
+                    <button
+                      onClick={onOpenHouseholdTriage}
+                      className="col-span-2 liquid-glass-card px-3.5 py-2.5 rounded-[16px] flex items-center justify-between text-[12px] font-semibold text-amber-200 border border-amber-400/35"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Home className="w-4 h-4 text-amber-300" /> Old Rona Household Triage (Amma)
+                      </span>
+                      <span className="font-mono text-[11px] tabular-nums text-amber-300">
+                        Health {ammaHealth}%
+                      </span>
+                    </button>
+                  )}
+                  {canBribeStf && heat > 0 && onBribeStf && (
+                    <button
+                      onClick={onBribeStf}
+                      disabled={cash < 10000}
+                      className="col-span-2 px-3.5 py-2.5 rounded-[16px] bg-rose-950/70 hover:bg-rose-900/75 disabled:opacity-45 border border-rose-400/50 flex items-center justify-between text-[12px] font-semibold text-rose-100"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Shield className="w-4 h-4 text-rose-300" /> Bribe STF Dispatcher (Clear Heat)
+                      </span>
+                      <span className="font-mono text-[11px] tabular-nums text-rose-200">
+                        ₹10,000
+                      </span>
+                    </button>
+                  )}
                   {onOpenEvidence && (
                     <button
                       onClick={onOpenEvidence}
@@ -348,6 +387,13 @@ export const LiquidBurnerOverlay: React.FC<LiquidBurnerOverlayProps> = ({
                   )}
                 </div>
               )}
+
+              <div className="px-3 py-2 rounded-[14px] bg-white/6 border border-white/12 flex items-center justify-between text-[11px] font-mono">
+                <span className="text-white/65">Grey Alignment</span>
+                <span className={alignment > 25 ? 'text-amber-300 font-semibold' : alignment < -25 ? 'text-rose-300 font-semibold' : 'text-cyan-300 font-semibold'}>
+                  {alignment > 25 ? `Robin Hood (+${alignment})` : alignment < -25 ? `Selfish Thief (${alignment})` : `Conflicted Survivor (${alignment >= 0 ? `+${alignment}` : alignment})`}
+                </span>
+              </div>
 
               {/* Recent Encrypted Messages Preview */}
               <div className="space-y-2 pt-1">

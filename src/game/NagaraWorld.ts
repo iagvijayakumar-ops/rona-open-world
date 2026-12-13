@@ -49,15 +49,25 @@ import {
   isExtraInteriorId,
   WorldChunkManager,
 } from './worldChunkManager';
-import { CutsceneBeat, GraphicsQuality, InteriorId, WEAPON_ARSENAL, WeaponId } from '../data/gameData';
+import { CutsceneBeat, GraphicsQuality, InteriorId } from '../data/gameData';
 import { soundEngine, VehicleAudioCategory } from '../audio/soundEngine';
 import { computeGpsRoute, GpsRoute } from './gpsRouter';
-import { DEFAULT_VEHICLE_MODS, HustleBeaconDef, OPEN_CITY_HUSTLE_BEACONS, VehicleModConfig } from './jobSystem';
+import { DEFAULT_VEHICLE_MODS, VehicleModConfig } from './jobSystem';
 import {
   computePoliceDetectionRadius,
   hasLineOfSight2D,
   PoliceAiState,
 } from './policeAndWeatherMath';
+import {
+  BirdFlockRig,
+  buildCampaignWorldLandmarks,
+  CAMPAIGN_COORDS,
+  CampaignLandmarksRig,
+  createAnimatedBirdFlocks,
+  createDynamicSkyDome,
+  DynamicSkyRig,
+} from './skyAndEnvironment';
+import { CampaignBranchState } from './campaignState';
 
 export type CutsceneShot = CutsceneBeat['cameraShot'] | null;
 export type TimeOfDay = 'day' | 'dusk' | 'night';
@@ -140,10 +150,13 @@ export interface WorldTelemetry {
   customWaypoint: { x: number; z: number; label: string } | null;
   nearDronePrompt: string | null;
   nearStealthTakedown: string | null;
-  nearHustlePrompt: string | null;
-  activeWeapon: WeaponId;
-  unlockedWeapons: WeaponId[];
   evidenceCollected: number;
+  pumpStealthState: 'calm' | 'investigating' | 'stunned';
+  pumpInvestigateTimer: number;
+  pumpBlackoutActive: boolean;
+  pumpAuditLured: boolean;
+  guardCones: { x: number; z: number; yaw: number; range: number; state: 'calm' | 'investigating' | 'stunned' }[];
+  rowdiesRemaining: number;
 }
 
 interface BuildingCollider {
@@ -244,7 +257,6 @@ interface PoliceUnit {
   wheelSpin: number;
   role: 'chase' | 'intercept';
   ramCooldown: number;
-  empStalledUntil?: number;
 }
 
 export interface WorldCallbacks {
@@ -260,8 +272,8 @@ export interface WorldCallbacks {
   onCollectEvidence?: (count: number) => void;
   onInterceptDrone?: () => void;
   onJobMarkerInteract?: () => void;
-  onHustleBeaconInteract?: (hustleId: HustleBeaconDef['id']) => void;
   onVehicleDamage?: (amount: number) => void;
+  onRowdyAmbushCleared?: () => void;
 }
 
 const ROAD_COORDS = [-180, -120, -60, 0, 60, 120, 180];
@@ -323,10 +335,15 @@ export class NagaraWorld {
   private disposed = false;
   private paused = false;
 
-  // Atmosphere & Lighting (GLSL Atmospheric Sky Dome + Smooth Cyber Night <-> Golden-Hour Day)
+  // Atmosphere & Lighting (Smooth 0.8s Cyber Night <-> Daytime Vivid Transition)
   private skyDome!: THREE.Mesh;
-  private skyMat!: THREE.ShaderMaterial;
+  private skyMat!: THREE.MeshBasicMaterial;
+  private dynamicSky!: DynamicSkyRig;
+  private birdFlocks!: BirdFlockRig;
+  private campaignLandmarks!: CampaignLandmarksRig;
   private daytimeClouds!: DaytimeCloudsRig;
+  private hitStopTimer = 0;
+  private rowdyAmbushIds = new Set<string>();
   private sunLight!: THREE.DirectionalLight;
   private hemiLight!: THREE.HemisphereLight;
   private neonPools: { light: THREE.PointLight; baseIntensity: number }[] = [];
@@ -347,22 +364,6 @@ export class NagaraWorld {
   private rainPoints!: THREE.Points;
   private floodMesh!: THREE.Mesh;
   private floodDebris: { mesh: THREE.Mesh; phase: number; driftX: number; driftZ: number }[] = [];
-  private cityTrees: {
-    mesh: THREE.Object3D;
-    baseX: number;
-    baseZ: number;
-    baseRotY: number;
-    isLowLying: boolean;
-    phase: number;
-    driftDir: number;
-  }[] = [];
-  private floodProneBuildings: {
-    mesh: THREE.Object3D;
-    baseY: number;
-    tiltSign: number;
-    phase: number;
-  }[] = [];
-  private floodBrokenDebrisGroup: THREE.Group | null = null;
   private waterSprayPoints: THREE.Points | null = null;
   private floodY = -1.2;
 
@@ -420,23 +421,6 @@ export class NagaraWorld {
   private mouseDownX = 0;
   private mouseDownY = 0;
   private mouseMovedDist = 0;
-
-  // Stylized Non-Lethal Arsenal, Drink Buffs & Open-City Hustle Beacons
-  private equippedWeapon: WeaponId = 'shock_baton';
-  private unlockedWeapons = new Set<WeaponId>(['shock_baton']);
-  private flashCooldown = 0;
-  private meleeBoostPct = 0;
-  private intoxicationLevel = 0;
-  private activeProjectiles: {
-    mesh: THREE.Mesh;
-    vx: number;
-    vz: number;
-    life: number;
-    weaponId: WeaponId;
-  }[] = [];
-  private empRings: { mesh: THREE.Mesh; age: number; maxAge: number }[] = [];
-  private hustleBeacons: { def: HustleBeaconDef; group: THREE.Group; ring: THREE.Mesh }[] = [];
-  private nearHustleBeacon: HustleBeaconDef | null = null;
 
   private vehicleEnterTimer = 0;
   private pendingEnterVehicle: DrivableVehicle | null = null;
@@ -503,6 +487,22 @@ export class NagaraWorld {
   private arrestState: ArrestState | null = null;
   private arrestCameraAngle = 0;
 
+  // Grey Morality Theme & Pump House Stealth Systems
+  private alignmentScore = -15;
+  private alignmentEvadeMultiplier = 1.0;
+  private pumpStealthState: 'calm' | 'investigating' | 'stunned' = 'calm';
+  private pumpInvestigateTimer = 0;
+  private pumpStunTimer = 0;
+  private pumpBlackoutActive = false;
+  private pumpAuditLured = false;
+  private pumpGuardStates: { baseX: number; baseZ: number; baseYaw: number; yaw: number; stunned: boolean; stunTimer: number }[] = [
+    { baseX: -2.6, baseZ: -1.4, baseYaw: 0.25, yaw: 0.25, stunned: false, stunTimer: 0 },
+    { baseX: 3.4, baseZ: -1.2, baseYaw: -0.35, yaw: -0.35, stunned: false, stunTimer: 0 },
+  ];
+  private noiseRings: { mesh: THREE.Mesh; age: number; duration: number; maxRadius: number }[] = [];
+  private noiseRingGeo = new THREE.RingGeometry(0.75, 1.0, 28);
+  private sprintNoiseCooldown = 0;
+
   // Cutscene Director
   private cutsceneShot: CutsceneShot = null;
   private cutsceneTime = 0;
@@ -532,7 +532,7 @@ export class NagaraWorld {
     });
     this.renderer.setSize(w, h);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 1.08;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     const gl = this.renderer.getContext();
@@ -549,24 +549,25 @@ export class NagaraWorld {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.fog = new THREE.FogExp2('#0b101d', 0.0038);
+    this.scene.background = new THREE.Color('#080c16');
+    this.fog = new THREE.FogExp2('#0b101d', 0.0048);
     this.scene.fog = this.fog;
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     this.scene.environment = envTex;
-    this.scene.environmentIntensity = 0.55;
+    this.scene.environmentIntensity = 0.26;
     pmrem.dispose();
 
-    this.camera = new THREE.PerspectiveCamera(58, w / h, 0.15, 2400);
+    this.camera = new THREE.PerspectiveCamera(58, w / h, 0.15, 1400);
 
-    // High-threshold cinematic bloom (only bright lights & neon signs bloom; roads & sky stay crisp)
+    // Subtle, grounded post-processing bloom (only high-threshold headlights, traffic lights & signs glow softly)
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     const bloomRes = this.isSoftwareGl
       ? new THREE.Vector2(Math.max(256, Math.floor(w / 2)), Math.max(256, Math.floor(h / 2)))
       : new THREE.Vector2(w, h);
-    this.bloomPass = new UnrealBloomPass(bloomRes, 0.75, 0.4, 0.92);
+    this.bloomPass = new UnrealBloomPass(bloomRes, 0.26, 0.38, 1.05);
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
 
@@ -585,7 +586,6 @@ export class NagaraWorld {
     this.buildWeatherAndFlood();
     this.buildMissionBeacon();
     this.buildRogueDroneAndEvidence();
-    this.buildHustleBeacons();
 
     this.enterInterior('SAFEHOUSE', true);
     this.applyDayBlendVisuals(0);
@@ -620,90 +620,20 @@ export class NagaraWorld {
    * ======================================================================== */
 
   private setupSkyAndLighting() {
-    this.skyMat = new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      depthWrite: false,
-      fog: false,
-      uniforms: {
-        uDayBlend: { value: 0.0 },
-        uTime: { value: 0.0 },
-        uSunDir: { value: new THREE.Vector3(0.55, 0.62, -0.56).normalize() },
-      },
-      vertexShader: /* glsl */ `
-        varying vec3 vWorldDir;
-        void main() {
-          vec4 wp = modelMatrix * vec4(position, 1.0);
-          vWorldDir = normalize(position);
-          gl_Position = projectionMatrix * viewMatrix * wp;
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        uniform float uDayBlend;
-        uniform float uTime;
-        uniform vec3 uSunDir;
-        varying vec3 vWorldDir;
-
-        float hash(vec2 p) {
-          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-        }
-        float noise(vec2 p) {
-          vec2 i = floor(p);
-          vec2 f = fract(p);
-          vec2 u = f * f * (3.0 - 2.0 * f);
-          return mix(
-            mix(hash(i + vec2(0.0, 0.0)), hash(i + vec2(1.0, 0.0)), u.x),
-            mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
-            u.y
-          );
-        }
-
-        void main() {
-          vec3 dir = normalize(vWorldDir);
-          float h = clamp(dir.y, 0.0, 1.0);
-
-          // Cyber Night: #04060E zenith -> #141B33 horizon smog
-          vec3 nightZenith = vec3(0.016, 0.024, 0.055);
-          vec3 nightHorizon = vec3(0.078, 0.106, 0.200);
-          vec3 nightSky = mix(nightHorizon, nightZenith, pow(h, 0.55));
-          // Subtle cyan-violet city bounce near horizon
-          float cityGlow = pow(1.0 - h, 4.0) * 0.16;
-          nightSky += vec3(0.08, 0.22, 0.38) * cityGlow;
-
-          // Daytime Golden-Hour: #1B4F9C zenith -> #DCE8F5 horizon mist
-          vec3 dayZenith = vec3(0.106, 0.310, 0.612);
-          vec3 dayHorizon = vec3(0.863, 0.910, 0.961);
-          vec3 daySky = mix(dayHorizon, dayZenith, pow(h, 0.52));
-
-          // Solar disc + soft Mie sun halo
-          float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-          float mieHalo = pow(sunDot, 12.0) * 0.42 + pow(sunDot, 128.0) * 0.75;
-          float sunDisc = smoothstep(0.9992, 0.9997, sunDot) * 2.2;
-          daySky += vec3(1.0, 0.88, 0.68) * (mieHalo + sunDisc);
-
-          // Subtle drifting procedural cloud wisps in upper sky
-          if (dir.y > 0.04) {
-            vec2 cloudUv = dir.xz / (dir.y + 0.18) * 1.4 + vec2(uTime * 0.012, uTime * 0.006);
-            float c = noise(cloudUv) * 0.6 + noise(cloudUv * 2.3) * 0.4;
-            float cloudMask = smoothstep(0.56, 0.82, c) * smoothstep(0.04, 0.25, dir.y);
-            daySky = mix(daySky, vec3(0.97, 0.98, 1.0), cloudMask * 0.32);
-          }
-
-          vec3 col = mix(nightSky, daySky, uDayBlend);
-          gl_FragColor = vec4(col, 1.0);
-        }
-      `,
-    });
-    this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(2000, 32, 32), this.skyMat);
-    this.scene.add(this.skyDome);
+    this.dynamicSky = createDynamicSkyDome(this.scene);
+    this.skyDome = this.dynamicSky.dome;
+    this.skyMat = new THREE.MeshBasicMaterial({ map: this.textures.skyNight, side: THREE.BackSide, fog: false });
     this.daytimeClouds = createDaytimeClouds(this.scene);
+    this.birdFlocks = createAnimatedBirdFlocks(this.scene);
+    this.campaignLandmarks = buildCampaignWorldLandmarks(this.scene);
 
-    // Hemisphere sky-to-ground bounce
-    this.hemiLight = new THREE.HemisphereLight(0x8ecae6, 0x2b2d42, 0.85);
+    // Cool night sky bounce -> bright vivid daylight hemisphere bounce
+    this.hemiLight = new THREE.HemisphereLight(0x3a4d78, 0x0e131e, 0.62);
     this.scene.add(this.hemiLight);
 
-    // Directional Sun/Moon angled at ~38 deg with crisp 2048x2048 PCFSoftShadowMap
-    this.sunLight = new THREE.DirectionalLight(0x9ec5f0, 1.0);
-    this.sunLight.position.set(160, 125, -140);
+    // Directional moon/sun light with crisp real-time shadows following player across infinite chunks
+    this.sunLight = new THREE.DirectionalLight(0x9ec5f0, 0.85);
+    this.sunLight.position.set(-110, 175, -85);
     this.sunLight.castShadow = true;
     const mapSize = this.isSoftwareGl ? 512 : 2048;
     this.sunLight.shadow.mapSize.set(mapSize, mapSize);
@@ -714,8 +644,7 @@ export class NagaraWorld {
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0004;
-    this.sunLight.shadow.normalBias = 0.02;
+    this.sunLight.shadow.bias = -0.0005;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
@@ -746,36 +675,63 @@ export class NagaraWorld {
   private applyDayBlendVisuals(blend: number) {
     const t = THREE.MathUtils.clamp(blend, 0, 1);
 
-    // Update GLSL Sky Dome uniform
-    this.skyMat.uniforms.uDayBlend.value = t;
+    // Sky background & fog: Night (0) -> Warm Amber Sunset (0.45) -> Vivid Bengaluru Day (1.0)
+    const sunsetWeight = Math.max(0, 1 - Math.abs(t - 0.45) / 0.38);
+    _dayNightColorA.setHex(0x080c16);
+    _dayNightColorB.setHex(0x68acec);
+    _dayNightMix.copy(_dayNightColorA).lerp(_dayNightColorB, t);
+    if (sunsetWeight > 0.05) {
+      _dayNightColorA.setHex(0xd96b38);
+      _dayNightMix.lerp(_dayNightColorA, sunsetWeight * 0.42);
+    }
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.copy(_dayNightMix);
+    } else {
+      this.scene.background = _dayNightMix.clone();
+    }
 
-    // Fog: deep night smog (#141B33) <-> sunlit horizon mist (#DCE8F5)
-    _dayNightColorA.setHex(0x141b33);
-    _dayNightColorB.setHex(0xdce8f5);
+    // Fog: moody indigo night <-> warm dusk amber <-> crisp sunlit horizon haze
+    _dayNightColorA.setHex(0x0b101d);
+    _dayNightColorB.setHex(0x95ccf5);
     this.fog.color.copy(_dayNightColorA).lerp(_dayNightColorB, t);
-    this.fog.density = THREE.MathUtils.lerp(0.0036, 0.0014, t);
+    if (sunsetWeight > 0.05) {
+      _dayNightColorA.setHex(0xc96f3b);
+      this.fog.color.lerp(_dayNightColorA, sunsetWeight * 0.48);
+    }
+    this.fog.density = THREE.MathUtils.lerp(0.0044, 0.0013, t);
 
     // Directional Sun/Moon color & intensity
     _dayNightColorA.setHex(0x9ec5f0);
-    _dayNightColorB.setHex(0xfff1d6);
+    _dayNightColorB.setHex(0xfff6e2);
     this.sunLight.color.copy(_dayNightColorA).lerp(_dayNightColorB, t);
-    this.sunLight.intensity = THREE.MathUtils.lerp(0.95, 2.65, t);
+    if (sunsetWeight > 0.05) {
+      _dayNightColorA.setHex(0xff9c52);
+      this.sunLight.color.lerp(_dayNightColorA, sunsetWeight * 0.65);
+    }
+    this.sunLight.intensity = THREE.MathUtils.lerp(0.88, 2.55, t);
 
-    // Hemisphere sky-ground bounce
+    // Hemisphere bounce + subtle Grey Alignment world lighting tint
     _dayNightColorA.setHex(0x3a4d78);
-    _dayNightColorB.setHex(0x8ecae6);
+    _dayNightColorB.setHex(0xbae0ff);
     this.hemiLight.color.copy(_dayNightColorA).lerp(_dayNightColorB, t);
-    _dayNightColorA.setHex(0x141824);
-    _dayNightColorB.setHex(0x2b2d42);
+    if (this.alignmentScore > 25) {
+      // Robin Hood: subtle golden-amber solidarity bounce
+      _dayNightColorA.setHex(0xf59e0b);
+      this.hemiLight.color.lerp(_dayNightColorA, 0.16);
+    } else if (this.alignmentScore < -25) {
+      // Selfish Thief: subtle crimson neon paranoia tint
+      _dayNightColorA.setHex(0xf43f5e);
+      this.hemiLight.color.lerp(_dayNightColorA, 0.16);
+    }
+    _dayNightColorA.setHex(0x0e131e);
+    _dayNightColorB.setHex(0x3f4c5e);
     this.hemiLight.groundColor.copy(_dayNightColorA).lerp(_dayNightColorB, t);
-    this.hemiLight.intensity = THREE.MathUtils.lerp(0.68, 0.95, t);
+    this.hemiLight.intensity = THREE.MathUtils.lerp(0.62, 1.05, t);
 
-    // Exposure, PMREM reflections & high-threshold Bloom (0.75 Night / 0.35 Day)
-    this.renderer.toneMappingExposure = 1.05;
-    this.scene.environmentIntensity = THREE.MathUtils.lerp(0.55, 0.92, t);
-    this.bloomPass.strength = THREE.MathUtils.lerp(0.75, 0.35, t);
-    this.bloomPass.threshold = 0.92;
-    this.bloomPass.radius = 0.4;
+    // Exposure & Bloom: 1.08 / 0.28 at Night <-> 1.25 / 0.06 in Daytime Vivid
+    this.renderer.toneMappingExposure = THREE.MathUtils.lerp(1.08, 1.25, t);
+    this.scene.environmentIntensity = THREE.MathUtils.lerp(0.28, 0.78, t);
+    this.bloomPass.strength = THREE.MathUtils.lerp(0.28, 0.06, t);
 
     // Streetlamp point pools dim cleanly in daytime
     const poolScale = Math.max(0, 1 - t * 1.35);
@@ -802,9 +758,86 @@ export class NagaraWorld {
   }
 
   public cycleTimeOfDay(): TimeOfDay {
-    const next: TimeOfDay = this.timeOfDay === 'day' ? 'night' : 'day';
+    const next: TimeOfDay =
+      this.timeOfDay === 'night' ? 'dusk' : this.timeOfDay === 'dusk' ? 'day' : 'night';
     this.setTimeMode(next);
     return next;
+  }
+
+  public syncCampaignWorldVisuals(state: CampaignBranchState) {
+    this.campaignLandmarks?.setClinicsRestored(state.clinicsRestored);
+    this.campaignLandmarks?.setSheltersRestored(state.sheltersRestored);
+    this.campaignLandmarks?.setDamOpened(state.damOpened);
+    if (state.damOpened) {
+      this.setFloodStage(0);
+      this.setFlood(false);
+      this.setRain(false);
+    }
+  }
+
+  public triggerDamOpeningCinematic() {
+    this.campaignLandmarks?.setDamOpened(true);
+    this.setFloodStage(0);
+    this.setFlood(false);
+    this.setRain(false);
+    this.setTimeMode('day');
+    this.callbacks.onToast('SPILLWAY CANALS OPENED! Floodwaters are receding across Old Rona!');
+  }
+
+  public spawnShadyWardRowdies() {
+    this.rowdyAmbushIds.clear();
+    const base = CAMPAIGN_COORDS.SHADY_VAULT_04;
+    const offsets: [number, number, string][] = [
+      [-6.5, -10.5, 'Shady Ward Enforcer'],
+      [6.5, -10.5, 'Syndicate Brawler'],
+      [-4.2, -14.0, 'Vault Bruiser'],
+      [4.5, -13.5, 'Alley Lookout'],
+    ];
+    offsets.forEach(([ox, oz, label], idx) => {
+      const id = `rowdy_ambush_${idx}`;
+      this.rowdyAmbushIds.add(id);
+      const existing = this.pedestrians.find((p) => p.id === id);
+      if (existing) {
+        existing.x = base.x + ox;
+        existing.z = base.z + oz;
+        existing.hp = 68;
+        existing.maxHp = 68;
+        existing.state = 'fight';
+        existing.stateTimer = 90;
+        existing.robbed = false;
+        existing.human.root.position.set(existing.x, 0, existing.z);
+        return;
+      }
+      const human = createCharacterRig('civilian');
+      human.root.position.set(base.x + ox, 0, base.z + oz);
+      this.scene.add(human.root);
+      this.pedestrians.push({
+        id,
+        name: label,
+        human,
+        x: base.x + ox,
+        z: base.z + oz,
+        vx: 0,
+        vz: 0,
+        yaw: 0,
+        homeX: base.x + ox,
+        homeZ: base.z + oz,
+        hp: 68,
+        maxHp: 68,
+        cash: 11250,
+        robbed: false,
+        personality: 'brave',
+        state: 'fight',
+        stateTimer: 90,
+        actionState: 'normal',
+        actionTimer: 0,
+        attackCooldown: 0.9 + idx * 0.35,
+        walkSpeed: 4.1,
+        lodTick: 0,
+        line: '“Hand over the bearer-bonds from Vault #04!”',
+      });
+    });
+    this.callbacks.onToast('ROWDY AMBUSH! Subdue all 4 Shady Ward enforcers [LMB/J Punch · Space/L Dodge · RMB/K Block]!');
   }
 
   /* ==========================================================================
@@ -829,14 +862,11 @@ export class NagaraWorld {
     const roadMat = new THREE.MeshStandardMaterial({
       map: this.textures.asphalt,
       roughnessMap: this.textures.asphaltRoughness,
-      bumpMap: this.textures.asphaltBump,
-      bumpScale: 0.03,
       emissive: new THREE.Color(0xffffff),
       emissiveMap: this.textures.asphaltEmissive,
-      emissiveIntensity: 0.14,
+      emissiveIntensity: 0.22,
       roughness: 0.92,
-      metalness: 0.25,
-      envMapIntensity: 1.25,
+      metalness: 0.22,
     });
     this.coreRoadMat = roadMat;
     ROAD_COORDS.forEach((c) => {
@@ -1027,15 +1057,6 @@ export class NagaraWorld {
           building.rotation.y = rot;
           this.scene.add(building);
 
-          if ((district === 'Dockside' || district === 'Old Rona') && seed % 2 === 0) {
-            this.floodProneBuildings.push({
-              mesh: building,
-              baseY: 0,
-              tiltSign: seed % 4 < 2 ? 1 : -1,
-              phase: (seed % 9) * 0.6,
-            });
-          }
-
           this.colliders.push({
             minX: bx - halfFootprint,
             maxX: bx + halfFootprint,
@@ -1147,41 +1168,13 @@ export class NagaraWorld {
           this.scene.add(lamp);
         }
 
-        const treeOffsets: [number, number][] = [
-          [10.5, -24],
-          [-10.5, 22],
-          [10.5, 42],
-        ];
-        treeOffsets.forEach(([ox, oz], tOffIdx) => {
-          const tSeed = propIdx * 7 + tOffIdx * 13;
-          const tKey = treeKeys[tSeed % treeKeys.length];
-          const tree = cloneCyberpunkFoliage(bank.nature[tKey], 5.4 + (tSeed % 3) * 1.1, this.textures, false, tSeed);
-          if (tree) {
-            const tx = x + ox;
-            const tz = z + oz;
-            const rotY = tSeed * 1.1;
-            tree.position.set(tx, 0, tz);
-            tree.rotation.y = rotY;
-            this.scene.add(tree);
-            this.colliders.push({
-              minX: tx - 0.78,
-              maxX: tx + 0.78,
-              minZ: tz - 0.78,
-              maxZ: tz + 0.78,
-              height: 4.5,
-            });
-            const distName = this.getDistrictAt(tx, tz);
-            this.cityTrees.push({
-              mesh: tree,
-              baseX: tx,
-              baseZ: tz,
-              baseRotY: rotY,
-              isLowLying: distName === 'Dockside' || distName === 'Old Rona' || tz > 45,
-              phase: (tSeed % 17) * 0.39,
-              driftDir: tSeed % 2 === 0 ? 1 : -1,
-            });
-          }
-        });
+        const tKey = treeKeys[propIdx % treeKeys.length];
+        const tree = cloneCyberpunkFoliage(bank.nature[tKey], 5.6 + (propIdx % 3) * 1.1, this.textures, false, propIdx);
+        if (tree) {
+          tree.position.set(x + 10.5, 0, z - 24);
+          tree.rotation.y = propIdx * 1.1;
+          this.scene.add(tree);
+        }
 
         const bush = cloneCyberpunkFoliage(bank.nature[bushKeys[propIdx % bushKeys.length]], 3.0, this.textures, true, propIdx);
         if (bush) {
@@ -1224,48 +1217,18 @@ export class NagaraWorld {
       });
     });
 
-    // Natural urban park trees across Old Rona, Civic Plaza, Silk Grid, Dockside & Koramangala-9
-    for (let i = 0; i < 88; i++) {
-      let tx = 0;
-      let tz = 0;
-      if (i < 26) {
-        tx = -195 + ((i * 23) % 140);
-        tz = 45 + ((i * 31) % 140);
-      } else if (i < 48) {
-        tx = -195 + ((i * 29) % 140);
-        tz = -195 + ((i * 37) % 140);
-      } else if (i < 68) {
-        tx = 55 + ((i * 19) % 135);
-        tz = 45 + ((i * 29) % 135);
-      } else {
-        tx = -55 + ((i * 31) % 110);
-        tz = -55 + ((i * 41) % 110);
-      }
+    // Natural urban park trees across Old Rona & Civic Plaza
+    for (let i = 0; i < 32; i++) {
+      const inOldRona = i < 18;
+      const tx = inOldRona ? -195 + ((i * 23) % 140) : -195 + ((i * 29) % 140);
+      const tz = inOldRona ? 45 + ((i * 31) % 140) : -195 + ((i * 37) % 140);
       if (ROAD_COORDS.some((r) => Math.abs(r - tx) < 11 || Math.abs(r - tz) < 11)) continue;
       if (this.hitsBuilding(tx, tz, 2.5)) continue;
-      const t = cloneCyberpunkFoliage(bank.nature[treeKeys[i % treeKeys.length]], 5.8 + (i % 3) * 0.9, this.textures, false, i);
+      const t = cloneCyberpunkFoliage(bank.nature[treeKeys[i % treeKeys.length]], 6.0 + (i % 3) * 0.85, this.textures, false, i);
       if (t) {
-        const rotY = i * 0.9;
         t.position.set(tx, 0, tz);
-        t.rotation.y = rotY;
+        t.rotation.y = i * 0.9;
         this.scene.add(t);
-        this.colliders.push({
-          minX: tx - 0.78,
-          maxX: tx + 0.78,
-          minZ: tz - 0.78,
-          maxZ: tz + 0.78,
-          height: 4.5,
-        });
-        const distName = this.getDistrictAt(tx, tz);
-        this.cityTrees.push({
-          mesh: t,
-          baseX: tx,
-          baseZ: tz,
-          baseRotY: rotY,
-          isLowLying: distName === 'Dockside' || distName === 'Old Rona' || tz > 45,
-          phase: (i % 13) * 0.5,
-          driftDir: i % 2 === 0 ? 1 : -1,
-        });
       }
     }
 
@@ -1943,8 +1906,228 @@ export class NagaraWorld {
     this.playerRoot.rotation.y = this.playerYaw;
     soundEngine.setRain(this.rainEnabled, id !== 'EXTERIOR');
     soundEngine.updateSpatialSiren(false, 999, 0);
+    if (id === 'PUMP_HOUSE') {
+      // Reset grace timers cleanly on entering Pump House
+      this.pumpStealthState = 'calm';
+      this.pumpInvestigateTimer = 0;
+      this.pumpStunTimer = 0;
+      this.pumpGuardStates.forEach((gs) => {
+        gs.stunned = false;
+        gs.stunTimer = 0;
+      });
+    }
     if (!silent) {
       this.callbacks.onInteriorChange(id);
+    }
+  }
+
+  public setAlignmentTheme(alignment: number) {
+    this.alignmentScore = Math.max(-100, Math.min(100, alignment));
+    if (this.alignmentScore > 25) {
+      this.alignmentEvadeMultiplier = 1.35;
+    } else if (this.alignmentScore < -25) {
+      this.alignmentEvadeMultiplier = 0.92;
+    } else {
+      this.alignmentEvadeMultiplier = 1.0;
+    }
+  }
+
+  public setPumpBlackout(active: boolean) {
+    this.pumpBlackoutActive = active;
+    if (this.pumpHouse?.interiorLights) {
+      this.pumpHouse.interiorLights.forEach((lt, idx) => {
+        lt.intensity = active ? (idx === 0 ? 7 : 5) : (idx === 0 ? 42 : 38);
+      });
+    }
+    if (this.pumpHouse?.guardCones) {
+      const coneScale = active ? 0.5 : 1.0;
+      this.pumpHouse.guardCones.forEach((cone) => {
+        cone.scale.set(coneScale, 1, coneScale);
+      });
+    }
+    if (active) {
+      soundEngine.playTone(140, 0.35, 'sawtooth', 0.14);
+      this.callbacks.onToast('Pump House plunged into blackout! Guard vision cones reduced by 50%.');
+    } else {
+      this.callbacks.onToast('Old Rona Maternity Clinic power stabilized. Pump House remains illuminated.');
+    }
+  }
+
+  public triggerPumpAuditLure() {
+    this.pumpAuditLured = true;
+    this.pumpStealthState = 'calm';
+    this.pumpInvestigateTimer = 0;
+    if (this.pumpHouse?.shenoy) {
+      this.pumpHouse.shenoy.root.position.set(4.8, 0, 1.8);
+      this.pumpHouse.shenoy.root.rotation.y = 0.6;
+    }
+    // Turn guards away toward turbines so player has clear access
+    this.pumpGuardStates.forEach((gs, idx) => {
+      gs.baseYaw = idx === 0 ? Math.PI : Math.PI - 0.3;
+      gs.yaw = gs.baseYaw;
+    });
+    if (this.pumpHouse?.hotspots) {
+      const abductSpot = this.pumpHouse.hotspots.find((h) => h.id === 'PUMP_ABDUCT');
+      if (abductSpot) {
+        abductSpot.localPos.set(4.4, 0, 2.2);
+        abductSpot.label = 'Lured Solo: Secure Mayor Shenoy at Loading Dock [E]';
+      }
+    }
+    soundEngine.playPhoneRing();
+    this.callbacks.onToast('Spoofed Vigilance Audit lure worked! Mayor Shenoy stepped solo toward the East Loading Dock.');
+  }
+
+  public throwFlashCanister() {
+    if (this.currentInterior !== 'PUMP_HOUSE') return;
+    soundEngine.playTone(980, 0.22, 'sine', 0.16);
+    this.spawnNoiseRing(this.playerPos.x, this.playerPos.y + 0.12, this.playerPos.z, 9.5, 0xe0f2fe, 0.85);
+    this.pumpStealthState = 'stunned';
+    this.pumpInvestigateTimer = 0;
+    this.pumpStunTimer = 8.0;
+    this.pumpGuardStates.forEach((gs) => {
+      gs.stunned = true;
+      gs.stunTimer = 8.0;
+    });
+    this.callbacks.onToast('Flash-Canister deployed! Pump House STF guards stunned for 8s — alert cleared.');
+  }
+
+  public spawnNoiseRing(x: number, y: number, z: number, maxRadius = 6.0, colorHex = 0x38bdf8, duration = 0.72) {
+    if (this.noiseRings.length >= 12) return;
+    const mat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(this.noiseRingGeo, mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(x, y + 0.08, z);
+    mesh.scale.set(0.35, 0.35, 1);
+    this.scene.add(mesh);
+    this.noiseRings.push({ mesh, age: 0, duration, maxRadius });
+  }
+
+  private updateNoiseRings(dt: number) {
+    for (let i = this.noiseRings.length - 1; i >= 0; i--) {
+      const r = this.noiseRings[i];
+      r.age += dt;
+      const p = Math.min(1, r.age / r.duration);
+      const rad = 0.35 + p * r.maxRadius;
+      r.mesh.scale.set(rad, rad, 1);
+      (r.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - p) * 0.65;
+      if (r.age >= r.duration) {
+        this.scene.remove(r.mesh);
+        (r.mesh.material as THREE.Material).dispose();
+        this.noiseRings.splice(i, 1);
+      }
+    }
+  }
+
+  private updatePumpHouseStealth(dt: number) {
+    if (!this.pumpHouse?.stfGuards || !this.pumpHouse.guardCones) return;
+    const origin = this.pumpHouse.origin;
+    const localPx = this.playerPos.x - origin.x;
+    const localPz = this.playerPos.z - origin.z;
+    const playerSpeed = Math.hypot(this.playerVelX, this.playerVelZ);
+    const isSprinting = playerSpeed > 5.4 && !this.isCrouching;
+
+    if (isSprinting) {
+      this.sprintNoiseCooldown -= dt;
+      if (this.sprintNoiseCooldown <= 0) {
+        this.sprintNoiseCooldown = 0.55;
+        this.spawnNoiseRing(this.playerPos.x, this.playerPos.y, this.playerPos.z, 5.2, 0xf59e0b, 0.6);
+      }
+    }
+
+    if (this.pumpStunTimer > 0) {
+      this.pumpStunTimer = Math.max(0, this.pumpStunTimer - dt);
+    }
+
+    let spottedByAny = false;
+    const effectiveRange = this.pumpBlackoutActive ? 2.8 : 5.4;
+
+    this.pumpHouse.stfGuards.forEach((guard, idx) => {
+      const gs = this.pumpGuardStates[idx];
+      const cone = this.pumpHouse.guardCones?.[idx];
+      if (!gs || !cone) return;
+
+      if (gs.stunned) {
+        gs.stunTimer = Math.max(0, gs.stunTimer - dt);
+        guard.root.rotation.x = 0.32;
+        if (gs.stunTimer <= 0) {
+          gs.stunned = false;
+          guard.root.rotation.x = 0;
+        }
+        (cone.material as THREE.MeshBasicMaterial).color.setHex(0x38bdf8);
+        (cone.material as THREE.MeshBasicMaterial).opacity = 0.1;
+        return;
+      }
+
+      guard.root.rotation.x = 0;
+      const sweepOffset = this.pumpAuditLured ? 0.18 : 0.48;
+      gs.yaw = gs.baseYaw + Math.sin(this.elapsedTotal * 0.85 + idx * 2.1) * sweepOffset;
+      guard.root.rotation.y = gs.yaw;
+
+      const gx = guard.root.position.x;
+      const gz = guard.root.position.z;
+      const dx = localPx - gx;
+      const dz = localPz - gz;
+      const dist = Math.hypot(dx, dz);
+
+      const forwardX = Math.sin(gs.yaw);
+      const forwardZ = Math.cos(gs.yaw);
+      const dot = dist > 0.05 ? (dx * forwardX + dz * forwardZ) / dist : 1;
+
+      const inVisionCone = dist < effectiveRange && dot > 0.72 && (!this.isCrouching || dist < effectiveRange * 0.72);
+      const heardSprint = isSprinting && dist < 5.0;
+
+      if (inVisionCone || heardSprint) {
+        spottedByAny = true;
+      }
+
+      const coneMat = cone.material as THREE.MeshBasicMaterial;
+      if (this.pumpStealthState === 'investigating') {
+        coneMat.color.setHex(0xf59e0b);
+        coneMat.opacity = 0.34;
+      } else {
+        coneMat.color.setHex(0x22c55e);
+        coneMat.opacity = this.pumpBlackoutActive ? 0.18 : 0.24;
+      }
+    });
+
+    const allStunned = this.pumpGuardStates.every((gs) => gs.stunned);
+    if (allStunned) {
+      this.pumpStealthState = 'stunned';
+      this.pumpInvestigateTimer = 0;
+      return;
+    }
+
+    if (spottedByAny) {
+      if (this.pumpStealthState !== 'investigating') {
+        this.pumpStealthState = 'investigating';
+        this.pumpInvestigateTimer = 6.0;
+        soundEngine.playTone(540, 0.18, 'triangle', 0.12);
+        this.callbacks.onToast('STF Guard Investigating (6s grace window) — Press [G] Flash-Canister or [E] Shock-Baton!');
+      } else {
+        this.pumpInvestigateTimer = Math.max(0, this.pumpInvestigateTimer - dt);
+        if (this.pumpInvestigateTimer <= 0) {
+          // Soft stealth reset instead of bricking mission: add 1 star outside & stun-reset grace window
+          this.pumpStealthState = 'calm';
+          this.pumpInvestigateTimer = 0;
+          this.setHeat(Math.max(this.heat, 2));
+          soundEngine.playAlarm();
+          this.callbacks.onToast('Pump House guard radioed dispatch (+2 Heat) — quickly stun or grab Shenoy!');
+        }
+      }
+    } else if (this.pumpStealthState === 'investigating') {
+      // Player slipped out of cone; cool down investigation cleanly
+      this.pumpInvestigateTimer = Math.max(0, this.pumpInvestigateTimer - dt * 0.55);
+      if (this.pumpInvestigateTimer <= 0) {
+        this.pumpStealthState = 'calm';
+      }
+    } else {
+      this.pumpStealthState = 'calm';
     }
   }
 
@@ -2054,31 +2237,6 @@ export class NagaraWorld {
     this.waterSprayPoints = new THREE.Points(sprayGeo, sprayMat);
     this.waterSprayPoints.visible = false;
     this.scene.add(this.waterSprayPoints);
-
-    // Broken building rubble, collapsed concrete slabs & shattered roof trusses visible in floodwater
-    this.floodBrokenDebrisGroup = new THREE.Group();
-    const concreteMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.9, metalness: 0.1 });
-    const rebarMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.7, metalness: 0.5 });
-    const slabGeo = new THREE.BoxGeometry(3.6, 0.45, 2.4);
-    const beamGeo = new THREE.BoxGeometry(4.4, 0.28, 0.35);
-    const brokenSpots: [number, number][] = [
-      [115, 110], [148, 155], [90, 145], [165, 95],
-      [-115, 112], [-150, 150], [-95, 138], [-162, 92],
-      [78, 82], [-82, 85], [132, 76], [-134, 78],
-    ];
-    brokenSpots.forEach(([bx, bz], idx) => {
-      const slab = new THREE.Mesh(slabGeo, concreteMat);
-      slab.position.set(bx, 0.3, bz);
-      slab.rotation.set(0.18 * (idx % 2 === 0 ? 1 : -1), idx * 0.7, 0.24 * (idx % 3 === 0 ? 1 : -1));
-      this.floodBrokenDebrisGroup!.add(slab);
-
-      const beam = new THREE.Mesh(beamGeo, rebarMat);
-      beam.position.set(bx + 1.1, 0.55, bz - 0.8);
-      beam.rotation.set(0.3, idx * 1.1, -0.22);
-      this.floodBrokenDebrisGroup!.add(beam);
-    });
-    this.floodBrokenDebrisGroup.visible = false;
-    this.scene.add(this.floodBrokenDebrisGroup);
   }
 
   public setRain(on: boolean) {
@@ -2112,131 +2270,6 @@ export class NagaraWorld {
     this.powerRestored = true;
     soundEngine.playMissionChime();
     this.callbacks.onToast('District power grid restored! Street lighting and traffic relays stabilized.');
-  }
-
-  public setDrinkBuff(meleeBoostPct: number, intoxicationLevel: number) {
-    this.meleeBoostPct = Math.max(0, meleeBoostPct);
-    this.intoxicationLevel = Math.max(0, Math.min(1, intoxicationLevel));
-  }
-
-  public unlockWeapon(id: WeaponId) {
-    this.unlockedWeapons.add(id);
-  }
-
-  public setEquippedWeapon(id: WeaponId) {
-    if (!this.unlockedWeapons.has(id)) {
-      const def = WEAPON_ARSENAL.find((w) => w.id === id);
-      this.callbacks.onToast(`${def?.name ?? id} is locked! Unlock it via Cyber-Deck Black Market or M02.`);
-      return;
-    }
-    this.equippedWeapon = id;
-    const def = WEAPON_ARSENAL.find((w) => w.id === id);
-    if (def) {
-      this.callbacks.onToast(`Equipped [${def.slot}] ${def.name} (${def.nonLethalNote})`);
-    }
-  }
-
-  private buildHustleBeacons() {
-    for (const def of OPEN_CITY_HUSTLE_BEACONS) {
-      const g = new THREE.Group();
-      g.position.set(def.x, 0, def.z);
-      const ring = new THREE.Mesh(
-        new THREE.RingGeometry(1.4, 2.05, 28),
-        new THREE.MeshBasicMaterial({
-          color: def.colorHex,
-          side: THREE.DoubleSide,
-          transparent: true,
-          opacity: 0.78,
-        })
-      );
-      ring.rotation.x = -Math.PI / 2;
-      ring.position.y = 0.09;
-      g.add(ring);
-
-      const pillar = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.18, 0.35, 3.6, 12),
-        new THREE.MeshBasicMaterial({
-          color: def.colorHex,
-          transparent: true,
-          opacity: 0.35,
-        })
-      );
-      pillar.position.y = 1.85;
-      g.add(pillar);
-
-      this.scene.add(g);
-      this.hustleBeacons.push({ def, group: g, ring });
-    }
-  }
-
-  public throwFlashCanister() {
-    if (this.activeVehicle || this.pendingEnterVehicle || this.arrestState || this.paused) return;
-    if (this.currentInterior !== 'EXTERIOR') return;
-    if (this.flashCooldown > 0) {
-      this.callbacks.onToast(`Neural Flash-Canister recharging (${Math.ceil(this.flashCooldown)}s)...`);
-      return;
-    }
-    this.flashCooldown = 6.0;
-    soundEngine.init();
-    soundEngine.playMissionChime();
-
-    const fx = Math.sin(this.playerYaw);
-    const fz = Math.cos(this.playerYaw);
-    const burstX = this.playerPos.x + fx * 6.5;
-    const burstZ = this.playerPos.z + fz * 6.5;
-
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.5, 1.4, 24),
-      new THREE.MeshBasicMaterial({ color: 0xe0f2fe, side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
-    );
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.set(burstX, 0.25, burstZ);
-    this.scene.add(ring);
-    this.empRings.push({ mesh: ring, age: 0, maxAge: 0.55 });
-
-    let blinded = 0;
-    for (const p of this.pedestrians) {
-      if (p.state === 'ko') continue;
-      if (Math.hypot(p.x - burstX, p.z - burstZ) <= 12.5) {
-        p.hp = 0;
-        p.state = 'ko';
-        p.actionState = 'ko';
-        p.stateTimer = 14;
-        p.vx = 0;
-        p.vz = 0;
-        blinded++;
-      }
-    }
-    this.camShake = Math.max(this.camShake, 0.25);
-    this.callbacks.onToast(
-      blinded > 0
-        ? `Neural Flash-Canister detonated! ${blinded} target${blinded > 1 ? 's' : ''} disoriented (non-lethal).`
-        : 'Neural Flash-Canister deployed!'
-    );
-  }
-
-  private fireNonLethalProjectile(weaponId: WeaponId) {
-    const fx = Math.sin(this.playerYaw);
-    const fz = Math.cos(this.playerYaw);
-    const color =
-      weaponId === 'stun_pistol' ? 0x22d3ee : weaponId === 'emp_launcher' ? 0xa855f7 : 0xf59e0b;
-    const radius = weaponId === 'emp_launcher' ? 0.24 : 0.13;
-    const speed = weaponId === 'emp_launcher' ? 28 : 44;
-
-    const mesh = new THREE.Mesh(
-      new THREE.SphereGeometry(radius, 8, 8),
-      new THREE.MeshBasicMaterial({ color })
-    );
-    mesh.position.set(this.playerPos.x + fx * 0.9, this.playerPos.y + 1.32, this.playerPos.z + fz * 0.9);
-    this.scene.add(mesh);
-    this.activeProjectiles.push({
-      mesh,
-      vx: fx * speed,
-      vz: fz * speed,
-      life: weaponId === 'emp_launcher' ? 1.1 : 0.75,
-      weaponId,
-    });
-    soundEngine.playPunchHit(weaponId === 'emp_launcher');
   }
 
   public setJumpKey(code: string) {
@@ -2573,19 +2606,12 @@ export class NagaraWorld {
     this.playerVelX += fx * 3.8;
     this.playerVelZ += fz * 3.8;
     soundEngine.playPunchSwing();
+    this.spawnNoiseRing(this.playerPos.x, this.playerPos.y, this.playerPos.z, 4.4, 0xf43f5e, 0.55);
 
     if (this.currentInterior !== 'EXTERIOR') return;
 
-    // Ranged Non-Lethal Weapons (Stun Pistol, EMP Launcher, Rubber-Slug Carbine)
-    if (this.equippedWeapon !== 'shock_baton') {
-      this.fireNonLethalProjectile(this.equippedWeapon);
-      return;
-    }
-
-    // Cone melee hit detection against nearby citizens (Shock-Baton)
-    const boostMult = 1 + this.meleeBoostPct / 100;
-    const baseDmg = this.comboStep === 3 ? 48 : this.comboStep === 2 ? 34 : 30;
-    const dmg = Math.round(baseDmg * boostMult);
+    // Cone melee hit detection against nearby citizens
+    const dmg = this.comboStep === 3 ? 42 : this.comboStep === 2 ? 30 : 26;
     let hitAnyone = false;
 
     for (const p of this.pedestrians) {
@@ -2611,7 +2637,8 @@ export class NagaraWorld {
       }
 
       soundEngine.playPunchHit(this.comboStep === 3);
-      this.camShake = Math.max(this.camShake, this.comboStep === 3 ? 0.22 : 0.11);
+      this.camShake = Math.max(this.camShake, this.comboStep === 3 ? 0.24 : 0.12);
+      this.hitStopTimer = this.comboStep === 3 ? 0.055 : 0.032;
 
       if (p.hp <= 0) {
         p.state = 'ko';
@@ -2619,14 +2646,21 @@ export class NagaraWorld {
         p.stateTimer = 28;
         p.vx = 0;
         p.vz = 0;
-        if (!p.robbed && p.cash > 0) {
-          p.robbed = true;
-          const loot = p.cash;
-          p.cash = 0;
-          soundEngine.playCashChime();
-          this.callbacks.onCashDelta?.(loot, `Looted ₹${loot.toLocaleString('en-IN')} from ${p.name}`);
+        if (this.rowdyAmbushIds.has(p.id)) {
+          this.rowdyAmbushIds.delete(p.id);
+          if (this.rowdyAmbushIds.size === 0) {
+            this.callbacks.onRowdyAmbushCleared?.();
+          }
+        } else {
+          if (!p.robbed && p.cash > 0) {
+            p.robbed = true;
+            const loot = p.cash;
+            p.cash = 0;
+            soundEngine.playCashChime();
+            this.callbacks.onCashDelta?.(loot, `Looted ₹${loot.toLocaleString('en-IN')} from ${p.name}`);
+          }
+          this.reportCrime(2, 'Street Assault & Battery', p.x, p.z);
         }
-        this.reportCrime(2, 'Street Assault & Battery', p.x, p.z);
       } else {
         if (p.personality === 'brave') {
           p.state = 'fight';
@@ -2638,7 +2672,9 @@ export class NagaraWorld {
           p.state = 'flee';
           p.stateTimer = 12;
         }
-        this.reportCrime(1, 'Street Assault', p.x, p.z);
+        if (!this.rowdyAmbushIds.has(p.id)) {
+          this.reportCrime(1, 'Street Assault', p.x, p.z);
+        }
       }
       break;
     }
@@ -2826,19 +2862,11 @@ export class NagaraWorld {
     } else if (e.code === 'KeyE') {
       this.tryInteractAction();
     } else if (e.code === 'KeyG') {
-      if (!this.activeVehicle && this.currentInterior === 'EXTERIOR') {
+      if (this.currentInterior === 'PUMP_HOUSE') {
         this.throwFlashCanister();
       } else {
         this.tryRobNearbyNpc();
       }
-    } else if (e.code === 'Digit1') {
-      this.setEquippedWeapon('shock_baton');
-    } else if (e.code === 'Digit2') {
-      this.setEquippedWeapon('stun_pistol');
-    } else if (e.code === 'Digit3') {
-      this.setEquippedWeapon('emp_launcher');
-    } else if (e.code === 'Digit4') {
-      this.setEquippedWeapon('rubber_carbine');
     } else if (e.code === 'KeyQ' || e.code === 'AltLeft') {
       e.preventDefault();
       this.performDodge();
@@ -3077,6 +3105,29 @@ export class NagaraWorld {
   }
 
   private tryInteractAction() {
+    // Non-lethal Shock-Baton takedown on nearby Pump House STF guard [E]
+    if (this.currentInterior === 'PUMP_HOUSE' && this.pumpHouse?.stfGuards && this.nearHotspotId !== 'EXIT_TO_CITY') {
+      const origin = this.pumpHouse.origin;
+      const lpx = this.playerPos.x - origin.x;
+      const lpz = this.playerPos.z - origin.z;
+      for (let i = 0; i < this.pumpHouse.stfGuards.length; i++) {
+        const g = this.pumpHouse.stfGuards[i];
+        const gs = this.pumpGuardStates[i];
+        if (!gs || gs.stunned) continue;
+        const d = Math.hypot(g.root.position.x - lpx, g.root.position.z - lpz);
+        if (d < 2.35) {
+          gs.stunned = true;
+          gs.stunTimer = 14.0;
+          this.pumpStealthState = 'calm';
+          this.pumpInvestigateTimer = 0;
+          soundEngine.playStealthTakedown();
+          this.spawnNoiseRing(origin.x + g.root.position.x, origin.y, origin.z + g.root.position.z, 3.8, 0x22d3ee, 0.55);
+          this.callbacks.onToast('Non-lethal Shock-Baton takedown! STF guard neutralized silently.');
+          return;
+        }
+      }
+    }
+
     if (this.currentInterior !== 'EXTERIOR' && this.nearHotspotId) {
       if (this.nearHotspotId === 'EXIT_TO_CITY') {
         soundEngine.playDoorInteraction();
@@ -3096,13 +3147,6 @@ export class NagaraWorld {
         this.callbacks.onJobMarkerInteract?.();
         return;
       }
-    }
-
-    // Open-City Side Hustle Beacon [E]
-    if (this.currentInterior === 'EXTERIOR' && this.nearHustleBeacon) {
-      soundEngine.playMissionChime();
-      this.callbacks.onHustleBeaconInteract?.(this.nearHustleBeacon.id);
-      return;
     }
 
     if (this.currentInterior === 'EXTERIOR' && !this.activeVehicle && this.nearPortal) {
@@ -3210,126 +3254,10 @@ export class NagaraWorld {
     if (this.disposed) return;
     const now = performance.now();
     const rawFrameMs = now - this.lastTime;
-    const dt = Math.min(0.05, Math.max(0.001, rawFrameMs / 1000));
+    let dt = Math.min(0.05, Math.max(0.001, rawFrameMs / 1000));
     this.lastTime = now;
     this.elapsedTotal += dt;
-    this.skyMat.uniforms.uTime.value = this.elapsedTotal;
     this.lastFrameTimeMs = this.lastFrameTimeMs * 0.85 + Math.min(200, Math.max(1, rawFrameMs)) * 0.15;
-    if (this.flashCooldown > 0) this.flashCooldown = Math.max(0, this.flashCooldown - dt);
-
-    // Update active non-lethal projectiles (Stun Pistol, EMP Launcher, Rubber Carbine)
-    for (let i = this.activeProjectiles.length - 1; i >= 0; i--) {
-      const proj = this.activeProjectiles[i];
-      proj.life -= dt;
-      proj.mesh.position.x += proj.vx * dt;
-      proj.mesh.position.z += proj.vz * dt;
-      let hit = proj.life <= 0 || this.hitsBuilding(proj.mesh.position.x, proj.mesh.position.z, 0.35);
-
-      if (!hit) {
-        const px = proj.mesh.position.x;
-        const pz = proj.mesh.position.z;
-        for (const ped of this.pedestrians) {
-          if (ped.state === 'ko') continue;
-          if (Math.hypot(ped.x - px, ped.z - pz) < 1.35) {
-            hit = true;
-            ped.hp = 0;
-            ped.state = 'ko';
-            ped.actionState = 'ko';
-            ped.stateTimer = 22;
-            ped.vx = 0;
-            ped.vz = 0;
-            if (proj.weaponId === 'rubber_carbine') {
-              const norm = Math.max(0.1, Math.hypot(proj.vx, proj.vz));
-              const kx = ped.x + (proj.vx / norm) * 2.2;
-              const kz = ped.z + (proj.vz / norm) * 2.2;
-              if (!this.hitsBuilding(kx, kz, 0.5)) {
-                ped.x = kx;
-                ped.z = kz;
-              }
-            }
-            this.reportCrime(1, 'Non-Lethal Stun Discharge', ped.x, ped.z);
-            break;
-          }
-        }
-        if (!hit && (proj.weaponId === 'stun_pistol' || proj.weaponId === 'emp_launcher')) {
-          for (const cop of this.policeUnits) {
-            if (Math.hypot(cop.x - px, cop.z - pz) < 2.8) {
-              hit = true;
-              cop.speed = 0;
-              cop.vx = 0;
-              cop.vz = 0;
-              cop.empStalledUntil = this.elapsedTotal + (proj.weaponId === 'emp_launcher' ? 12 : 5);
-              this.callbacks.onToast(
-                proj.weaponId === 'emp_launcher'
-                  ? 'EMP Blast! Police cruisers & relays stalled in 15m radius!'
-                  : 'Arc-Pulse Stun Bolt popped cruiser tires!'
-              );
-              break;
-            }
-          }
-        }
-      }
-
-      if (hit) {
-        if (proj.weaponId === 'emp_launcher') {
-          const ex = proj.mesh.position.x;
-          const ez = proj.mesh.position.z;
-          const ring = new THREE.Mesh(
-            new THREE.RingGeometry(0.6, 1.8, 28),
-            new THREE.MeshBasicMaterial({ color: 0xa855f7, side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
-          );
-          ring.rotation.x = -Math.PI / 2;
-          ring.position.set(ex, 0.25, ez);
-          this.scene.add(ring);
-          this.empRings.push({ mesh: ring, age: 0, maxAge: 0.65 });
-          for (const cop of this.policeUnits) {
-            if (Math.hypot(cop.x - ex, cop.z - ez) <= 15) {
-              cop.speed = 0;
-              cop.vx = 0;
-              cop.vz = 0;
-              cop.empStalledUntil = this.elapsedTotal + 12;
-            }
-          }
-          for (const ped of this.pedestrians) {
-            if (ped.state !== 'ko' && Math.hypot(ped.x - ex, ped.z - ez) <= 10) {
-              ped.hp = 0;
-              ped.state = 'ko';
-              ped.actionState = 'ko';
-              ped.stateTimer = 18;
-            }
-          }
-        }
-        this.scene.remove(proj.mesh);
-        proj.mesh.geometry.dispose();
-        (proj.mesh.material as THREE.Material).dispose();
-        this.activeProjectiles.splice(i, 1);
-      }
-    }
-
-    for (let i = this.empRings.length - 1; i >= 0; i--) {
-      const er = this.empRings[i];
-      er.age += dt;
-      const t = er.age / er.maxAge;
-      const s = 1 + t * 11;
-      er.mesh.scale.set(s, s, 1);
-      (er.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.9 * (1 - t));
-      if (er.age >= er.maxAge) {
-        this.scene.remove(er.mesh);
-        er.mesh.geometry.dispose();
-        (er.mesh.material as THREE.Material).dispose();
-        this.empRings.splice(i, 1);
-      }
-    }
-
-    for (let i = 0; i < this.hustleBeacons.length; i++) {
-      const hb = this.hustleBeacons[i];
-      hb.group.visible = this.currentInterior === 'EXTERIOR';
-      if (hb.group.visible) {
-        hb.ring.rotation.z += dt * 1.4;
-        const pulse = 1 + Math.sin(this.elapsedTotal * 3.5 + i) * 0.08;
-        hb.ring.scale.set(pulse, pulse, 1);
-      }
-    }
 
     this.frameCounter++;
     this.fpsAccum += dt;
@@ -3395,46 +3323,6 @@ export class NagaraWorld {
       }
     }
 
-    // Uprooted floating trees & broken low-lying buildings during Monsoon Floods
-    const severeFlood = this.floodY > 0.45 && this.currentInterior === 'EXTERIOR';
-    for (let i = 0; i < this.cityTrees.length; i++) {
-      const ct = this.cityTrees[i];
-      if (!ct.isLowLying) continue;
-      if (severeFlood) {
-        ct.mesh.rotation.z = 1.26 * ct.driftDir + Math.sin(this.elapsedTotal * 1.3 + ct.phase) * 0.12;
-        ct.mesh.rotation.x = Math.cos(this.elapsedTotal * 1.1 + ct.phase) * 0.16;
-        ct.mesh.rotation.y = ct.baseRotY + this.elapsedTotal * 0.16 * ct.driftDir;
-        ct.mesh.position.y = this.floodY - 0.18 + Math.sin(this.elapsedTotal * 1.9 + ct.phase) * 0.1;
-        ct.mesh.position.x = ct.baseX + Math.sin(this.elapsedTotal * 0.25 + ct.phase) * 3.0 * ct.driftDir;
-        ct.mesh.position.z = ct.baseZ + Math.cos(this.elapsedTotal * 0.22 + ct.phase) * 2.2;
-      } else if (ct.mesh.rotation.z !== 0 || ct.mesh.position.y !== 0) {
-        ct.mesh.rotation.set(0, ct.baseRotY, 0);
-        ct.mesh.position.set(ct.baseX, 0, ct.baseZ);
-      }
-    }
-
-    for (let i = 0; i < this.floodProneBuildings.length; i++) {
-      const fb = this.floodProneBuildings[i];
-      if (severeFlood) {
-        fb.mesh.position.y = -0.7 - (fb.phase % 0.45);
-        fb.mesh.rotation.z = fb.tiltSign * 0.085;
-        fb.mesh.rotation.x = 0.045 * fb.tiltSign;
-      } else if (fb.mesh.position.y !== fb.baseY) {
-        fb.mesh.position.y = fb.baseY;
-        fb.mesh.rotation.z = 0;
-        fb.mesh.rotation.x = 0;
-      }
-    }
-
-    if (this.floodBrokenDebrisGroup) {
-      this.floodBrokenDebrisGroup.visible = severeFlood;
-      if (severeFlood) {
-        this.floodBrokenDebrisGroup.position.y = this.floodY - 0.12 + Math.sin(this.elapsedTotal * 1.5) * 0.06;
-      }
-    }
-
-    this.chunkManager.updateFloodEffects(severeFlood, this.floodY, this.elapsedTotal);
-
     // City Power Grid flickering during Flood Stages 3–4 until restored
     if (this.floodStage >= 3 && this.floodStage <= 4 && !this.powerRestored) {
       const flicker = Math.sin(this.elapsedTotal * 17.3) * Math.cos(this.elapsedTotal * 7.1) > 0.45 ? 0.15 : 0.72;
@@ -3493,9 +3381,12 @@ export class NagaraWorld {
     const followX = this.activeVehicle ? this.activeVehicle.x : this.playerPos.x;
     const followZ = this.activeVehicle ? this.activeVehicle.z : this.playerPos.z;
 
-    // Keep sky dome, clouds, shadow light, and infinite 5x5 city chunks centered on player!
-    this.skyDome.position.set(followX, 0, followZ);
+    // Keep dynamic sky dome, clouds, birds, vegetation wind, shadow light, and infinite 5x5 chunks synced!
+    const stormFactor = this.rainEnabled ? Math.min(1, 0.35 + this.floodStage * 0.16) : 0.05;
+    this.dynamicSky?.update(this.elapsedTotal, this.dayBlend, followX, followZ, stormFactor);
     this.daytimeClouds.update(dt, this.dayBlend, followX, followZ);
+    this.birdFlocks?.update(dt, this.elapsedTotal, followX, followZ, stormFactor);
+    this.campaignLandmarks?.update(dt, this.elapsedTotal, stormFactor);
     const sunOffX = THREE.MathUtils.lerp(-110, 185, this.dayBlend);
     const sunOffY = THREE.MathUtils.lerp(175, 240, this.dayBlend);
     const sunOffZ = THREE.MathUtils.lerp(-85, 120, this.dayBlend);
@@ -3505,6 +3396,12 @@ export class NagaraWorld {
 
     if (this.currentInterior === 'EXTERIOR') {
       this.chunkManager.update(followX, followZ);
+    }
+
+    // Subtle melee hit-stop freeze frames for grounded combat feel
+    if (this.hitStopTimer > 0) {
+      this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
+      dt *= 0.15;
     }
 
     // M07 Rogue Courier Drone flight & collectible evidence chips
@@ -3566,7 +3463,10 @@ export class NagaraWorld {
         this.updateTraffic(dt);
         this.updatePedestrians(dt);
         this.updatePolice(dt);
+      } else if (this.currentInterior === 'PUMP_HOUSE') {
+        this.updatePumpHouseStealth(dt);
       }
+      this.updateNoiseRings(dt);
       this.updateProximityPrompts();
       this.updateGameplayCamera(dt);
     } else {
@@ -3910,8 +3810,7 @@ export class NagaraWorld {
     const speedNorm = Math.min(1, Math.abs(forwardSpeed) / 13);
     const highSpeedDamp = 1 - Math.min(0.45, Math.abs(forwardSpeed) / 68);
     const turnDir = forwardSpeed >= -0.2 ? 1 : -1;
-    const drinkDriftBoost = this.intoxicationLevel > 0.2 ? 1 + this.intoxicationLevel * 0.25 : 1.0;
-    const driftTurnBoost = (handbrake ? 1.4 : 1.0) * drinkDriftBoost;
+    const driftTurnBoost = handbrake ? 1.4 : 1.0;
 
     const targetSteer = steerInput * (v.type === 'moto' ? 0.42 : 0.48);
     v.steerAngle += (targetSteer - v.steerAngle) * Math.min(1, dt * 11);
@@ -3920,8 +3819,14 @@ export class NagaraWorld {
       v.yaw += steerInput * v.turnRate * speedNorm * highSpeedDamp * driftTurnBoost * turnDir * dt;
     }
 
-    const wetGripPenalty = floodDepth > 0.2 ? 0.22 : this.rainEnabled ? 0.05 : 0;
-    const grip = Math.max(0.24, (handbrake ? 0.32 : v.type === 'sport' ? 0.94 : 0.9) - wetGripPenalty);
+    // Terrain-dependent tire grip: dry asphalt vs wet rain vs rural dirt road vs floodwater
+    const onRuralDirt = v.z >= 205 && v.x <= -55;
+    const dirtPenalty = onRuralDirt ? (v.type === 'rig' || v.type === 'truck' ? 0.04 : 0.16) : 0;
+    const wetGripPenalty = floodDepth > 0.2 ? 0.22 : this.rainEnabled ? 0.06 : 0;
+    const grip = Math.max(
+      0.24,
+      (handbrake ? 0.32 : v.type === 'sport' ? 0.94 : 0.9) - wetGripPenalty - dirtPenalty
+    );
     lateralSpeed *= Math.pow(1 - grip, dt * 6);
 
     const newFwdX = Math.sin(v.yaw);
@@ -4491,10 +4396,6 @@ export class NagaraWorld {
       // Check real 2D Line of Sight across building colliders for active STF units
       for (let i = 0; i < activePursuers; i++) {
         const cop = this.policeUnits[i];
-        if (cop.empStalledUntil && cop.empStalledUntil > this.elapsedTotal) {
-          cop.speed = 0;
-          continue;
-        }
         const directDist = Math.hypot(px - cop.x, pz - cop.z);
         if (directDist < closestCop) {
           closestCop = directDist;
@@ -4628,7 +4529,7 @@ export class NagaraWorld {
     // Evasion countdown when player breaks visual contact (LOS broken > 2s or outruns > 72m)
     if (this.heat > 0 && this.currentInterior === 'EXTERIOR') {
       if (!this.policeHasLos && (closestCop > 42 || this.policeLosLostSec > 2.5)) {
-        const evadeRate = closestCop > 75 ? 1.25 : 0.85;
+        const evadeRate = (closestCop > 75 ? 1.25 : 0.85) * this.alignmentEvadeMultiplier;
         this.evadeTimer += dt * evadeRate;
         if (this.evadeTimer >= 15) {
           this.evadeTimer = 0;
@@ -4728,7 +4629,6 @@ export class NagaraWorld {
     this.nearHotspotLabel = null;
     this.nearNpc = null;
     this.nearStealthTarget = null;
-    this.nearHustleBeacon = null;
 
     if (this.currentInterior !== 'EXTERIOR') {
       const rig = this.getActiveInteriorRig(this.currentInterior);
@@ -4749,13 +4649,6 @@ export class NagaraWorld {
       for (const p of this.doorPortals) {
         if (Math.hypot(this.playerPos.x - p.exteriorPos.x, this.playerPos.z - p.exteriorPos.z) < 4.8) {
           this.nearPortal = p;
-          break;
-        }
-      }
-
-      for (const hb of this.hustleBeacons) {
-        if (Math.hypot(this.playerPos.x - hb.def.x, this.playerPos.z - hb.def.z) < 5.5) {
-          this.nearHustleBeacon = hb.def;
           break;
         }
       }
@@ -4814,10 +4707,8 @@ export class NagaraWorld {
     }
 
     this.camCurrentPos.lerp(_camTargetPos, Math.min(1, dt * 10));
-    const swayX = this.intoxicationLevel > 0.2 ? Math.sin(this.elapsedTotal * 1.9) * 0.24 * this.intoxicationLevel : 0;
-    const swayY = this.intoxicationLevel > 0.2 ? Math.cos(this.elapsedTotal * 2.5) * 0.14 * this.intoxicationLevel : 0;
-    const shakeX = (this.camShake > 0 ? (Math.random() - 0.5) * this.camShake : 0) + swayX;
-    const shakeY = (this.camShake > 0 ? (Math.random() - 0.5) * this.camShake : 0) + swayY;
+    const shakeX = this.camShake > 0 ? (Math.random() - 0.5) * this.camShake : 0;
+    const shakeY = this.camShake > 0 ? (Math.random() - 0.5) * this.camShake : 0;
     this.camera.position.set(this.camCurrentPos.x + shakeX, this.camCurrentPos.y + shakeY, this.camCurrentPos.z);
     _camLookTarget.set(targetX, targetY, targetZ);
     this.camera.lookAt(_camLookTarget);
@@ -4939,8 +4830,6 @@ export class NagaraWorld {
     let nearMissionAction: string | null = null;
     if (this.currentInterior !== 'EXTERIOR' && this.nearHotspotLabel) {
       nearMissionAction = this.nearHotspotLabel;
-    } else if (this.currentInterior === 'EXTERIOR' && this.nearHustleBeacon) {
-      nearMissionAction = `[E] Start Hustle: ${this.nearHustleBeacon.shortLabel} (+₹${this.nearHustleBeacon.rewardCash.toLocaleString('en-IN')})`;
     } else if (this.currentInterior === 'EXTERIOR' && !this.activeVehicle && this.nearPortal) {
       nearMissionAction = this.nearPortal.label;
     } else if (this.currentInterior === 'EXTERIOR' && this.beaconPos) {
@@ -4969,9 +4858,6 @@ export class NagaraWorld {
       TREASURY: 'Rona Municipal Treasury',
       POLICE_HQ: 'Rona Police & Cyber STF HQ',
       GARAGE: 'Underground Mod Garage',
-      BAR_COPPER_STILL: 'The Copper Still · Koramangala-9',
-      BAR_CYBER_TODDY: 'Cyber-Toddy Lounge · Silk Grid South',
-      BAR_VELVET_VAULT: 'Velvet Vault · Old Rona',
     };
 
     const navTarget = this.customWaypoint
@@ -5090,12 +4976,25 @@ export class NagaraWorld {
       customWaypoint: this.customWaypoint,
       nearDronePrompt,
       nearStealthTakedown,
-      nearHustlePrompt: this.nearHustleBeacon
-        ? `[E] Start Hustle: ${this.nearHustleBeacon.shortLabel} (+₹${this.nearHustleBeacon.rewardCash.toLocaleString('en-IN')})`
-        : null,
-      activeWeapon: this.equippedWeapon,
-      unlockedWeapons: Array.from(this.unlockedWeapons),
       evidenceCollected: this.evidenceCollected,
+      pumpStealthState: this.pumpStealthState,
+      pumpInvestigateTimer: Number(this.pumpInvestigateTimer.toFixed(1)),
+      pumpBlackoutActive: this.pumpBlackoutActive,
+      pumpAuditLured: this.pumpAuditLured,
+      guardCones:
+        this.currentInterior === 'PUMP_HOUSE' && this.pumpHouse?.stfGuards
+          ? this.pumpHouse.stfGuards.map((g, idx) => {
+              const gs = this.pumpGuardStates[idx];
+              return {
+                x: g.root.position.x,
+                z: g.root.position.z,
+                yaw: gs?.yaw ?? 0,
+                range: this.pumpBlackoutActive ? 2.8 : 5.4,
+                state: gs?.stunned ? 'stunned' : this.pumpStealthState,
+              };
+            })
+          : [],
+      rowdiesRemaining: this.rowdyAmbushIds.size,
     });
   }
 
@@ -5114,6 +5013,8 @@ export class NagaraWorld {
     soundEngine.updateVehicleAudio(0, false, 'car', 0, 0);
     soundEngine.setRadioInVehicle(false);
     soundEngine.updateSpatialSiren(false, 999, 0);
+    this.dynamicSky?.dispose();
+    this.birdFlocks?.dispose();
     this.chunkManager.dispose();
     this.composer.dispose();
     this.renderer.dispose();
