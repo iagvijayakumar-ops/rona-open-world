@@ -12,6 +12,13 @@ export interface HudSettings {
   glassIntensity: number; // 0.45 - 1.55
   magnificationIntensity: number; // 0.0 - 1.8
 
+  // Minimap & Notification display preferences
+  minimapSizePx: number; // 140 - 185 (default 160)
+  minimapOpacity: number; // 0.45 - 1.0
+  minimapPosition: 'bottom-left' | 'bottom-right' | 'top-right';
+  minimapRotate: boolean;
+  notificationDurationSec: number; // 2.5 - 7.0
+
   // Configurable keybinds
   controlCenterKey: 'F9' | 'F8' | 'Backquote';
   jumpKey: 'Space' | 'KeyV';
@@ -93,6 +100,11 @@ export const DEFAULT_MINIMAL_HUD: HudSettings = {
   textSize: 1.0,
   glassIntensity: 1.0,
   magnificationIntensity: 1.0,
+  minimapSizePx: 144,
+  minimapOpacity: 0.88,
+  minimapPosition: 'bottom-left',
+  minimapRotate: true,
+  notificationDurationSec: 4.0,
   controlCenterKey: 'F9',
   jumpKey: 'Space',
   playerInfo: {
@@ -100,12 +112,12 @@ export const DEFAULT_MINIMAL_HUD: HudSettings = {
     cash: true,
     wanted: true,
     heat: false,
-    trace: true,
+    trace: false,
     reputation: false,
-    health: false,
+    health: true,
     stamina: false,
     vehicleStatus: false,
-    alignment: true,
+    alignment: false,
   },
   missionInfo: {
     objective: true,
@@ -120,16 +132,16 @@ export const DEFAULT_MINIMAL_HUD: HudSettings = {
     circularRadar: true,
     expandedMinimap: false,
     gpsRoute: true,
-    turnByTurn: false,
+    turnByTurn: true,
     pois: true,
     waypoints: true,
   },
   vehicleHud: {
     speed: true,
     vehicleName: true,
-    damage: false,
-    gear: false,
-    handbrake: false,
+    damage: true,
+    gear: true,
+    handbrake: true,
     engineCondition: false,
   },
   notifications: {
@@ -163,6 +175,11 @@ export function createHudPreset(
     textSize: base.textSize,
     glassIntensity: base.glassIntensity,
     magnificationIntensity: base.magnificationIntensity,
+    minimapSizePx: base.minimapSizePx ?? 160,
+    minimapOpacity: base.minimapOpacity ?? 0.96,
+    minimapPosition: base.minimapPosition ?? 'bottom-left',
+    minimapRotate: base.minimapRotate ?? true,
+    notificationDurationSec: base.notificationDurationSec ?? 4.0,
     controlCenterKey: base.controlCenterKey,
     jumpKey: base.jumpKey,
     hudHidden: false,

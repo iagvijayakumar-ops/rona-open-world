@@ -20,10 +20,10 @@ import {
   sanitizeCampaignState,
 } from '../src/game/campaignState';
 
-test('validateMissionCatalog verifies all 10 campaign missions (M01-M10 across 5 Acts)', () => {
+test('validateMissionCatalog verifies all 16 campaign missions (M01-M16 across 5 Acts)', () => {
   const result = validateMissionCatalog(MISSIONS);
   assert.equal(result.valid, true, result.errors.join('; '));
-  assert.equal(MISSIONS.length, 10);
+  assert.equal(MISSIONS.length, 16);
   const acts = new Set(MISSIONS.map((m) => m.act));
   assert.deepEqual(Array.from(acts).sort(), [1, 2, 3, 4, 5]);
 });

@@ -60,6 +60,12 @@ const OPTIONAL_OBJECTIVES: Record<MissionId, { id: string; label: string; bonusC
   M08: { id: 'opt_full_act4', label: 'Complete every Act IV branch objective before the storm breaks', bonusCash: 18000, bonusRep: 28 },
   M09: { id: 'opt_full_forensics', label: 'Spot all 3 warrant forgeries & stamp 3+ tactics in The Mirror', bonusCash: 15000, bonusRep: 25 },
   M10: { id: 'opt_helipad_legacy', label: 'Confront Bhai Saab with your full Ledger of Consequences', bonusCash: 25000, bonusRep: 35 },
+  M11: { id: 'opt_relay_stealth', label: 'Intercept the Old Rona courier relay without triggering 4-star heat', bonusCash: 12000, bonusRep: 18 },
+  M12: { id: 'opt_branch_supply', label: 'Complete the Logistics Hub operation with full vehicle integrity', bonusCash: 16000, bonusRep: 22 },
+  M13: { id: 'opt_countryside_run', label: 'Reach Karnataka Countryside Ridge on a motorcycle', bonusCash: 18000, bonusRep: 25 },
+  M14: { id: 'opt_district_control', label: 'Evade STF interceptors cleanly after securing Old Rona shelters', bonusCash: 22000, bonusRep: 30 },
+  M15: { id: 'opt_dam_override', label: 'Complete the Dam / Final Account override under 2 minutes', bonusCash: 28000, bonusRep: 35 },
+  M16: { id: 'opt_rona_legend', label: 'Seal the 16-mission RONA campaign with 100% completion', bonusCash: 50000, bonusRep: 60 },
 };
 
 export function getOptionalObjective(id: MissionId) {

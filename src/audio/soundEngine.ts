@@ -1338,6 +1338,101 @@ class SoundEngine {
     }, stepMs);
   }
 
+  playGunshot(freqHz = 360, pellets = 1) {
+    if (this.muted) return;
+    this.init();
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+
+    // Punchy low-end barrel thump
+    const osc = this.ctx.createOscillator();
+    osc.type = pellets > 1 ? 'sawtooth' : 'triangle';
+    osc.frequency.setValueAtTime(Math.max(90, freqHz * 0.62), now);
+    osc.frequency.exponentialRampToValueAtTime(42, now + 0.095);
+    const og = this.ctx.createGain();
+    og.gain.setValueAtTime(pellets > 1 ? 0.34 : 0.24, now);
+    og.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+    osc.connect(og);
+    og.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.12);
+
+    // Filtered white-noise muzzle crack
+    const crack = this.ctx.createBufferSource();
+    crack.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(Math.max(450, freqHz * 3.4), now);
+    bp.Q.value = pellets > 1 ? 0.65 : 1.1;
+    const cg = this.ctx.createGain();
+    cg.gain.setValueAtTime(pellets > 1 ? 0.36 : 0.26, now);
+    cg.gain.exponentialRampToValueAtTime(0.001, now + (pellets > 1 ? 0.17 : 0.11));
+    crack.connect(bp);
+    bp.connect(cg);
+    cg.connect(this.masterGain);
+    crack.start(now);
+    crack.stop(now + 0.19);
+  }
+
+  playReload() {
+    if (this.muted) return;
+    this.init();
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const clicks = [0, 0.14, 0.32];
+    const freqs = [920, 620, 1280];
+    clicks.forEach((offset, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(freqs[idx], now + offset);
+      osc.frequency.exponentialRampToValueAtTime(freqs[idx] * 0.55, now + offset + 0.035);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.09, now + offset);
+      g.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.045);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.05);
+    });
+  }
+
+  playExplosion() {
+    if (this.muted) return;
+    this.init();
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+
+    // Deep sub-bass detonation boom
+    const sub = this.ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(110, now);
+    sub.frequency.exponentialRampToValueAtTime(24, now + 0.65);
+    const sg = this.ctx.createGain();
+    sg.gain.setValueAtTime(0.55, now);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.72);
+    sub.connect(sg);
+    sg.connect(this.masterGain);
+    sub.start(now);
+    sub.stop(now + 0.75);
+
+    // Debris roar noise
+    const roar = this.ctx.createBufferSource();
+    roar.buffer = this.noiseBuffer;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(980, now);
+    lp.frequency.exponentialRampToValueAtTime(140, now + 0.85);
+    const rg = this.ctx.createGain();
+    rg.gain.setValueAtTime(0.45, now);
+    rg.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
+    roar.connect(lp);
+    lp.connect(rg);
+    rg.connect(this.masterGain);
+    roar.start(now);
+    roar.stop(now + 0.92);
+  }
+
   speak(text: string, pitch = 1.0, rate = 1.0) {
     if (this.muted || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     try {

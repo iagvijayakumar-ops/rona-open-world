@@ -1,5 +1,5 @@
 import React from 'react';
-import { Bell, X } from 'lucide-react';
+import { AlertTriangle, Bell, ShieldAlert, Sparkles, X } from 'lucide-react';
 import { GameNotification } from '../data/gameData';
 
 interface NotificationBannerProps {
@@ -9,14 +9,21 @@ interface NotificationBannerProps {
   offsetForSpeedPill?: boolean;
 }
 
-const ACCENT_CLASSES: Record<GameNotification['accent'], string> = {
-  cyan: 'border-l-cyan-400 text-cyan-300',
-  amber: 'border-l-amber-400 text-amber-300',
-  rose: 'border-l-rose-500 text-rose-300',
-  emerald: 'border-l-emerald-400 text-emerald-300',
-  violet: 'border-l-violet-400 text-violet-300',
+const ACCENT_THEME: Record<
+  GameNotification['accent'],
+  { bg: string; badge: string; text: string }
+> = {
+  cyan: { bg: 'bg-[#161129]', badge: 'bg-[#2ce8f5] text-[#09070f]', text: 'text-[#2ce8f5]' },
+  amber: { bg: 'bg-[#161129]', badge: 'bg-[#ffd23f] text-[#09070f]', text: 'text-[#ffd23f]' },
+  rose: { bg: 'bg-[#210d1b]', badge: 'bg-[#ff3b5c] text-white', text: 'text-[#ff7590]' },
+  emerald: { bg: 'bg-[#111f1b]', badge: 'bg-[#39ff88] text-[#09070f]', text: 'text-[#39ff88]' },
+  violet: { bg: 'bg-[#1b122e]', badge: 'bg-[#ff4fd8] text-[#09070f]', text: 'text-[#ff7be5]' },
 };
 
+/**
+ * Single-Queue Priority Notification System:
+ * Displays ONLY ONE crisp retro notification banner at a time (never stacks multiple banners).
+ */
 export const NotificationBanner: React.FC<NotificationBannerProps> = ({
   notifications,
   onDismiss,
@@ -25,58 +32,72 @@ export const NotificationBanner: React.FC<NotificationBannerProps> = ({
 }) => {
   if (notifications.length === 0) return null;
 
+  // Prioritize urgent alerts (rose/amber) first, otherwise latest queued notification
+  const active =
+    notifications.find((n) => n.accent === 'rose') ??
+    notifications[0];
+  const queuedCount = Math.max(0, notifications.length - 1);
+  const theme = ACCENT_THEME[active.accent] ?? ACCENT_THEME.cyan;
+
+  const renderIcon = () => {
+    if (active.accent === 'rose') return <ShieldAlert className="w-3.5 h-3.5" />;
+    if (active.accent === 'amber') return <AlertTriangle className="w-3.5 h-3.5" />;
+    if (active.accent === 'emerald') return <Sparkles className="w-3.5 h-3.5" />;
+    return <Bell className="w-3.5 h-3.5" />;
+  };
+
   return (
     <div
-      className={`fixed right-4 z-30 flex flex-col gap-2 w-80 max-w-[calc(100vw-2rem)] pointer-events-none transition-all duration-200 ${
-        offsetForSpeedPill ? 'top-44' : 'top-16'
+      className={`fixed right-4 z-30 w-72 max-w-[calc(100vw-2rem)] pointer-events-none transition-all duration-150 ${
+        offsetForSpeedPill ? 'top-36' : 'top-16'
       }`}
+      role="status"
+      aria-live="polite"
     >
-      {notifications.slice(0, 3).map((n) => {
-        const accentCls = ACCENT_CLASSES[n.accent] || ACCENT_CLASSES.cyan;
-        return (
+      <div
+        className={`pointer-events-auto border-2 border-[#09070f] ${theme.bg} px-2.5 py-2 shadow-[4px_4px_0_#09070f]`}
+      >
+        <div className="flex items-start gap-2">
           <div
-            key={n.id}
-            className={`pointer-events-auto rounded-lg bg-[#090e1a]/95 border border-slate-700/90 border-l-4 ${accentCls.split(' ')[0]} px-3 py-2.5 shadow-xl`}
+            className={`w-6 h-6 border-2 border-[#09070f] flex items-center justify-center shrink-0 mt-0.5 ${theme.badge}`}
           >
-            <div className="flex items-start gap-2.5">
-              <div className="w-7 h-7 rounded-md bg-slate-800/90 border border-slate-700 flex items-center justify-center shrink-0 mt-0.5">
-                <Bell className={`w-3.5 h-3.5 ${accentCls.split(' ')[1]}`} />
-              </div>
-
-              <button
-                type="button"
-                onClick={onOpenPhone}
-                className="text-left flex-1 min-w-0"
-                title="Open Smartphone (P)"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className={`text-[10.5px] font-mono font-bold uppercase tracking-wider truncate ${accentCls.split(' ')[1]}`}>
-                    {n.sender}
-                  </span>
-                  <span className="text-[10px] font-mono text-slate-400 tabular-nums shrink-0">
-                    {n.timestamp}
-                  </span>
-                </div>
-                <div className="text-xs font-semibold text-white mt-0.5 leading-snug">
-                  {n.title}
-                </div>
-                <div className="text-[11px] text-slate-300 mt-0.5 leading-snug line-clamp-2">
-                  {n.body}
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onDismiss(n.id)}
-                className="p-1 rounded text-slate-400 hover:text-white hover:bg-slate-800 transition-colors shrink-0"
-                aria-label="Dismiss notification"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
+            {renderIcon()}
           </div>
-        );
-      })}
+
+          <button
+            type="button"
+            onClick={onOpenPhone}
+            className="text-left flex-1 min-w-0"
+            title="Open Smartphone (P)"
+          >
+            <div className="flex items-center justify-between gap-1.5">
+              <span className={`text-[10px] font-bold uppercase tracking-wider truncate ${theme.text}`}>
+                {active.sender}
+              </span>
+              {queuedCount > 0 && (
+                <span className="border border-[#09070f] bg-[#ffd23f] px-1 text-[9px] font-bold text-[#09070f] shrink-0">
+                  +{queuedCount}
+                </span>
+              )}
+            </div>
+            <div className="text-[11.5px] font-bold text-[#f7f4ff] leading-tight truncate mt-0.5 uppercase">
+              {active.title}
+            </div>
+            <div className="text-[10.5px] text-[#d8d1ec] leading-snug line-clamp-1 mt-0.5">
+              {active.body}
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onDismiss(active.id)}
+            className="p-0.5 border border-[#09070f] bg-[#241c42] text-[#f7f4ff] hover:bg-[#ff3b5c] shrink-0"
+            aria-label="Dismiss notification"
+          >
+            <X className="w-3 h-3" />
+          </button>
+        </div>
+      </div>
     </div>
   );
 };

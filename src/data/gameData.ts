@@ -536,7 +536,13 @@ export type MissionId =
   | 'M07'
   | 'M08'
   | 'M09'
-  | 'M10';
+  | 'M10'
+  | 'M11'
+  | 'M12'
+  | 'M13'
+  | 'M14'
+  | 'M15'
+  | 'M16';
 
 export interface MissionDef {
   id: MissionId;
@@ -565,7 +571,13 @@ export interface MissionDef {
     | 'MORAL_CROSSROADS'
     | 'BRANCH_ACT4'
     | 'MIRROR_MISSION'
-    | 'HELIPAD_FINALE';
+    | 'HELIPAD_FINALE'
+    | 'CROSSROADS_PATROL'
+    | 'BRANCH_DOMINION'
+    | 'DAM_RIDE_OR_MARKET'
+    | 'SHELTERS_OR_SHADOW'
+    | 'SPILLWAY_OR_ACCOUNTS'
+    | 'GRAND_EPILOGUE';
 }
 
 export type InteriorId =
@@ -1179,6 +1191,144 @@ export const MISSIONS: MissionDef[] = [
     flooded: false,
     targetPos: { x: 145, z: -133 },
     type: 'HELIPAD_FINALE',
+  },
+  {
+    id: 'M11',
+    code: '11',
+    act: 5,
+    actTitle: 'ACT V · THE AFTERMATH',
+    shortAction: 'Intercept Flooded Ward Relay',
+    shortLocation: 'Old Rona Crossroads',
+    title: 'Eyes on the Flood',
+    subtitle: 'After Apex Helipad, rogue couriers race through submerged Old Rona with encrypted ward ledgers. Choose who inherits RONA’s streets.',
+    objective: 'Ride to Old Rona Flood Crossroads (-128, 148) and press [E] to intercept the courier relay.',
+    steps: [
+      'Navigate flooded Old Rona Crossroads (-128, 148)',
+      'Clear syndicate lookouts or slip past patrols',
+      'Press [E] to seize the encrypted city-wide relay key',
+    ],
+    zone: 'Old Rona',
+    rewardCash: 42000,
+    rewardRep: 55,
+    rain: true,
+    flooded: true,
+    targetPos: { x: -128, z: 148 },
+    type: 'CROSSROADS_PATROL',
+  },
+  {
+    id: 'M12',
+    code: '12',
+    act: 5,
+    actTitle: 'ACT V · DUAL DESTINY',
+    shortAction: 'People’s Savior / King of Rona',
+    shortLocation: 'Pharma Depot / K-9 Penthouse',
+    title: 'People’s Savior / King of Rona',
+    subtitle: 'Robin Hood: Distribute bulk insulin & relief packs across flooded wards. Thief: Secure the Koramangala-9 syndicate penthouse & black-market vault.',
+    objective: 'Reach the South Logistics Hub (86, 96) and press [E] to execute your Robin Hood relief convoy or Thief penthouse takeover.',
+    steps: [
+      'Drive to the South Logistics Hub (86, 96)',
+      'Robin Hood: Dispatch relief crates to Old Rona clinics',
+      'Thief: Lock down the Koramangala-9 penthouse ledger',
+    ],
+    zone: 'Dockside → Koramangala-9',
+    rewardCash: 65000,
+    rewardRep: 70,
+    rain: true,
+    flooded: false,
+    targetPos: { x: 86, z: 96 },
+    type: 'BRANCH_DOMINION',
+  },
+  {
+    id: 'M13',
+    code: '13',
+    act: 5,
+    actTitle: 'ACT V · DUAL DESTINY',
+    shortAction: 'Countryside Ride / Black Market',
+    shortLocation: 'Karnataka Countryside Ridge',
+    title: 'Countryside Dam Ride / The Black Market',
+    subtitle: 'Robin Hood: Ride through coconut groves & paddy tracks toward Karnataka Flood Dam. Thief: Defend your underground arms & crypto market from rivals.',
+    objective: 'Ride to the Karnataka Countryside Ridge (-248, 278) and press [E] to secure the ridge checkpoint.',
+    steps: [
+      'Take your getaway motorcycle past Old Rona into Karnataka Countryside',
+      'Follow the palm-lined ridge road to (-248, 278)',
+      'Press [E] to establish control over the rural corridor',
+    ],
+    zone: 'Karnataka Countryside',
+    rewardCash: 72000,
+    rewardRep: 75,
+    rain: false,
+    flooded: false,
+    targetPos: { x: -248, z: 278 },
+    type: 'DAM_RIDE_OR_MARKET',
+  },
+  {
+    id: 'M14',
+    code: '14',
+    act: 5,
+    actTitle: 'ACT V · DUAL DESTINY',
+    shortAction: 'Homes of Hope / City’s Shadow',
+    shortLocation: 'Old Rona Shelters / Civic Plaza',
+    title: 'Homes of Hope / The City’s Shadow',
+    subtitle: 'Robin Hood: Restore power & shelter blocks for displaced Old Rona families. Thief: Execute a 6-Star syndicate blitz across Civic Plaza.',
+    objective: 'Reach Old Rona Shelter Block (-148, 112) and press [E] to rebuild community relays (Robin Hood) or assert underworld rule (Thief).',
+    steps: [
+      'Navigate to Old Rona Shelter Block (-148, 112)',
+      'Outmaneuver heightened STF patrols across the district',
+      'Press [E] to complete the district transformation',
+    ],
+    zone: 'Old Rona · Civic Border',
+    rewardCash: 80000,
+    rewardRep: 85,
+    rain: true,
+    flooded: true,
+    targetPos: { x: -148, z: 112 },
+    type: 'SHELTERS_OR_SHADOW',
+  },
+  {
+    id: 'M15',
+    code: '15',
+    act: 5,
+    actTitle: 'ACT V · DUAL DESTINY',
+    shortAction: 'Flood Office / The Last Account',
+    shortLocation: 'Karnataka Flood Control Office',
+    title: 'Flood Control Office / The Last Account',
+    subtitle: 'Robin Hood: Storm the Flood Control Dam Office to unlock the jammed spillways. Thief: Extract the final frozen offshore accounts before STF locks the grid.',
+    objective: 'Travel to the Flood Control Dam Office (-268, 298) and press [E] to override the spillway locks or drain the final offshore vault.',
+    steps: [
+      'Reach Karnataka Flood Control Dam (-268, 298)',
+      'Fight or sneak past elite perimeter patrols',
+      'Press [E] to trigger the Spillway Override / Final Account Extraction',
+    ],
+    zone: 'Karnataka Flood Dam',
+    rewardCash: 95000,
+    rewardRep: 100,
+    rain: true,
+    flooded: true,
+    targetPos: { x: -268, z: 298 },
+    type: 'SPILLWAY_OR_ACCOUNTS',
+  },
+  {
+    id: 'M16',
+    code: '16',
+    act: 5,
+    actTitle: 'ACT V · GRAND FINALE',
+    shortAction: 'Open Spillway / Throne of Ashes',
+    shortLocation: 'Apex Skyline Overlook',
+    title: 'Open Spillway Canals / Throne of Ashes',
+    subtitle: 'The final chapter of RONA. Watch the floodwaters recede under golden morning sunlight as Raka saves the city — or claim the Throne of Ashes forever.',
+    objective: 'Return to Apex Tower Overlook (145, -133) and press [E] to seal your final legacy and unlock Post-Campaign Free Roam.',
+    steps: [
+      'Return to Koramangala-9 Apex Overlook (145, -133)',
+      'Press [E] to trigger the Grand Finale epilogue',
+      'Unlock full Post-Campaign Free Roam across sunlit or neon RONA',
+    ],
+    zone: 'Koramangala-9 · Skyline',
+    rewardCash: 150000,
+    rewardRep: 150,
+    rain: false,
+    flooded: false,
+    targetPos: { x: 145, z: -133 },
+    type: 'GRAND_EPILOGUE',
   },
 ];
 

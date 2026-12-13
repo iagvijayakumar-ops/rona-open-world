@@ -62,7 +62,7 @@ export const LevelSelectorModal: React.FC<LevelSelectorModalProps> = ({
             </div>
             <div>
               <div className="text-[11px] font-bold uppercase tracking-[0.2em] text-cyan-300">
-                Playtest Level Navigator · 5 Acts · 10 Missions
+                Playtest Level Navigator · 5 Acts · 16 Missions
               </div>
               <h2 className="text-lg font-extrabold text-white">
                 All Levels — Jump &amp; Inspect Every Mission

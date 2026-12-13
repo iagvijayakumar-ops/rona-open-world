@@ -51,12 +51,12 @@ function finishTexture(
 export function createProceduralTextures(maxAnisotropy: number): ProceduralTextures {
   const aniso = Math.min(8, Math.max(1, maxAnisotropy));
 
-  // 1. 60% DOMINANT — Wet Asphalt Road Albedo (#0C101D) + Puddle Roughness (0.12 wet vs 0.78 dry) + Glowing Lane Emissive
+  // 1. 60% DOMINANT — Grounded Wet Asphalt Road Albedo (#121722) + Subtle Puddle Roughness + Clear Retro Markings
   const [ac, actx] = makeCanvas(512, 512);
   const [arc, arctx] = makeCanvas(512, 512);
   const [aec, aectx] = makeCanvas(512, 512);
 
-  actx.fillStyle = '#0C101D';
+  actx.fillStyle = '#141925';
   actx.fillRect(0, 0, 512, 512);
   // Dry asphalt base roughness ~0.78 (rgb 200)
   arctx.fillStyle = 'rgb(200,200,200)';
@@ -64,50 +64,65 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   aectx.fillStyle = '#000000';
   aectx.fillRect(0, 0, 512, 512);
 
+  // Subtle shoulder curb-edge bands so road boundaries stay unmistakable even in rain/flooding
+  actx.fillStyle = '#252e40';
+  actx.fillRect(0, 0, 18, 512);
+  actx.fillRect(494, 0, 18, 512);
+
+  // Crisp off-white solid shoulder lines (grounded retro contrast, non-blinding)
+  actx.fillStyle = '#cbd5e1';
+  actx.fillRect(22, 0, 8, 512);
+  actx.fillRect(482, 0, 8, 512);
+  aectx.fillStyle = '#475569';
+  aectx.fillRect(23, 0, 6, 512);
+  aectx.fillRect(483, 0, 6, 512);
+
   // Micro asphalt grain
   for (let i = 0; i < 4200; i++) {
-    const x = (i * 73) % 512;
+    const x = 32 + ((i * 73) % 448);
     const y = (i * 197 + Math.floor(i / 7)) % 512;
-    const v = 10 + (i % 16);
-    actx.fillStyle = `rgb(${v},${v + 4},${v + 12})`;
+    const v = 16 + (i % 15);
+    actx.fillStyle = `rgb(${v},${v + 5},${v + 13})`;
     actx.fillRect(x, y, 2, 2);
   }
 
-  // Procedural reflective rain puddle streaks (roughness ~0.12 => rgb 30)
-  for (let p = 0; p < 16; p++) {
-    const px = ((p * 89 + 40) % 440) + 36;
+  // Restrained reflective rain puddle streaks (roughness ~0.16 => rgb 40)
+  for (let p = 0; p < 12; p++) {
+    const px = ((p * 89 + 52) % 400) + 56;
     const py = ((p * 137 + 20) % 480) + 16;
-    const rx = 28 + (p % 4) * 18;
-    const ry = 65 + (p % 3) * 38;
+    const rx = 22 + (p % 4) * 14;
+    const ry = 55 + (p % 3) * 32;
     const rg = arctx.createRadialGradient(px, py, 6, px, py, ry);
-    rg.addColorStop(0, 'rgb(28,28,28)');
-    rg.addColorStop(0.6, 'rgb(52,52,52)');
+    rg.addColorStop(0, 'rgb(38,38,38)');
+    rg.addColorStop(0.6, 'rgb(64,64,64)');
     rg.addColorStop(1, 'rgba(200,200,200,0)');
     arctx.fillStyle = rg;
     arctx.beginPath();
     arctx.ellipse(px, py, rx, ry, 0, 0, Math.PI * 2);
     arctx.fill();
 
-    // Slightly darker wet sheen in albedo
-    actx.fillStyle = 'rgba(4, 8, 18, 0.42)';
+    // Subtle darker wet sheen in albedo
+    actx.fillStyle = 'rgba(7, 11, 20, 0.34)';
     actx.beginPath();
-    actx.ellipse(px, py, rx * 0.9, ry * 0.9, 0, 0, Math.PI * 2);
+    actx.ellipse(px, py, rx * 0.85, ry * 0.85, 0, 0, Math.PI * 2);
     actx.fill();
   }
 
-  // Glowing Amber (#FFB703) center line + Faded Cyan (#00F5D4) dashed lane dividers
-  actx.fillStyle = '#FFB703';
-  actx.fillRect(251, 0, 10, 512);
-  aectx.fillStyle = '#FFB703';
-  aectx.fillRect(253, 0, 6, 512);
+  // Double Warm Amber (#E0A82E) center line + Clean Off-White (#D8DEE9) dashed lane dividers
+  actx.fillStyle = '#E0A82E';
+  actx.fillRect(247, 0, 6, 512);
+  actx.fillRect(259, 0, 6, 512);
+  aectx.fillStyle = '#7A5912';
+  aectx.fillRect(248, 0, 4, 512);
+  aectx.fillRect(260, 0, 4, 512);
 
-  actx.fillStyle = '#00F5D4';
-  aectx.fillStyle = '#00B8A0';
-  for (let y = 14; y < 512; y += 64) {
-    actx.fillRect(126, y, 5, 34);
-    actx.fillRect(380, y, 5, 34);
-    aectx.fillRect(127, y, 3, 34);
-    aectx.fillRect(381, y, 3, 34);
+  actx.fillStyle = '#D8DEE9';
+  aectx.fillStyle = '#526075';
+  for (let y = 16; y < 512; y += 64) {
+    actx.fillRect(136, y, 6, 32);
+    actx.fillRect(370, y, 6, 32);
+    aectx.fillRect(137, y, 4, 32);
+    aectx.fillRect(371, y, 4, 32);
   }
   const asphalt = finishTexture(ac, aniso, 1, 12);
   const asphaltRoughness = finishTexture(arc, aniso, 1, 12, false);

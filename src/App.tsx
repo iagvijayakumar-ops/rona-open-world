@@ -29,6 +29,9 @@ import {
   Zap,
   SkipForward,
   Layers,
+  Grid,
+  Settings,
+  Crosshair,
 } from 'lucide-react';
 import { FLOOD_STAGE_LABELS, NagaraWorld, TimeOfDay, WorldTelemetry } from './game/NagaraWorld';
 import {
@@ -54,7 +57,6 @@ import {
 } from './data/gameData';
 import { BurnerPhoneModal, PhoneTab as CyberDeckTab } from './components/BurnerPhoneModal';
 import { LiquidBurnerOverlay } from './components/LiquidBurnerOverlay';
-import { LiquidGlassFilter } from './components/LiquidGlassFilter';
 import { HudControlCenter } from './components/HudControlCenter';
 import { JobsBoardModal } from './components/JobsBoardModal';
 import { GarageAndSafehouseModal } from './components/GarageAndSafehouseModal';
@@ -86,6 +88,11 @@ import {
 } from './components/CampaignStoryModals';
 import { MissionCompleteToast, MissionToastPayload } from './components/MissionCompleteToast';
 import { LevelSelectorModal } from './components/LevelSelectorModal';
+import { RetroDiagnosticsStatus, RetroPixelPanel } from './components/RetroPixelPanel';
+import { UnifiedSettingsPanel } from './components/UnifiedSettingsPanel';
+import { WeaponWheelModal } from './components/WeaponWheelModal';
+import { createInitialWeaponInventory, WEAPON_BY_ID, WeaponDef, WeaponId } from './game/weaponSystem';
+import { DEFAULT_RETRO_CONFIG, loadRetroConfig, RetroPixelConfig } from './game/retro/retroConfig';
 import {
   CampaignBranchState,
   INITIAL_CAMPAIGN_STATE,
@@ -104,6 +111,13 @@ import {
 } from './game/saveManager';
 import { MARK_PROFILES } from './data/gameData';
 import { HudSettings, loadHudSettings, saveHudSettings } from './data/hudSettings';
+import {
+  DEFAULT_DRIVING_SETTINGS,
+  DrivingAssistSettings,
+  loadDrivingSettings,
+  sanitizeDrivingSettings,
+  saveDrivingSettings,
+} from './game/drivingAndFloodMath';
 import {
   ActiveJobState,
   DEFAULT_VEHICLE_MODS,
@@ -142,6 +156,7 @@ const INITIAL_TELEMETRY: WorldTelemetry = {
   floodStage: 0,
   floodStageLabel: 'Clear',
   floodDepthM: 0,
+  floodDepthTier: 'dry',
   powerOutageActive: false,
   vehicleHealth: 100,
   currentGear: 1,
@@ -197,6 +212,8 @@ const INITIAL_TELEMETRY: WorldTelemetry = {
   pumpAuditLured: false,
   guardCones: [],
   rowdiesRemaining: 0,
+  weaponInventory: createInitialWeaponInventory(),
+  hitMarkerActive: false,
 };
 
 const STARTER_MESSAGES: SmartphoneMessage[] = [
@@ -318,6 +335,9 @@ export default function App() {
   const [hudControlOpen, setHudControlOpen] = useState(false);
   const [telemetryOpen, setTelemetryOpen] = useState(false);
   const [hudSettings, setHudSettings] = useState<HudSettings>(() => loadHudSettings());
+  const [drivingSettings, setDrivingSettings] = useState<DrivingAssistSettings>(() =>
+    loadDrivingSettings()
+  );
 
   // Grey Morality, Variable-Ratio Rewards, Household Triage & Story-First State
   const [alignment, setAlignment] = useState<number>(() => initialSave?.alignment ?? INITIAL_ALIGNMENT);
@@ -373,6 +393,11 @@ export default function App() {
   const [ironThroneOpen, setIronThroneOpen] = useState(false);
   const [helipadFinaleOpen, setHelipadFinaleOpen] = useState(false);
   const [levelSelectorOpen, setLevelSelectorOpen] = useState(false);
+  const [retroPanelOpen, setRetroPanelOpen] = useState(false);
+  const [unifiedSettingsOpen, setUnifiedSettingsOpen] = useState(false);
+  const [weaponWheelOpen, setWeaponWheelOpen] = useState(false);
+  const [retroConfig, setRetroConfig] = useState<RetroPixelConfig>(() => loadRetroConfig());
+  const [retroStatus, setRetroStatus] = useState<RetroDiagnosticsStatus | null>(null);
   const [missionToast, setMissionToast] = useState<MissionToastPayload | null>(null);
   const vaultFirstTryRef = useRef(true);
   const [activeStoryBeat, setActiveStoryBeat] = useState<StoryBeatEntry | null>(() => ({
@@ -491,11 +516,12 @@ export default function App() {
       if (playChime) {
         soundEngine.playNotificationChime();
       }
+      const durationMs = Math.max(2500, Math.min(10000, (hudSettings.notificationDurationSec ?? 4.5) * 1000));
       window.setTimeout(() => {
         setNotifications((curr) => curr.filter((n) => n.id !== id));
-      }, 8500);
+      }, durationMs);
     },
-    []
+    [hudSettings.notificationDurationSec]
   );
 
   const pushSmartphoneMessage = useCallback(
@@ -1189,6 +1215,60 @@ export default function App() {
       } else if (m.type === 'HELIPAD_FINALE') {
         soundEngine.playUiClick();
         setHelipadFinaleOpen(true);
+      } else if (
+        m.type === 'CROSSROADS_PATROL' ||
+        m.type === 'BRANCH_DOMINION' ||
+        m.type === 'DAM_RIDE_OR_MARKET' ||
+        m.type === 'SHELTERS_OR_SHADOW' ||
+        m.type === 'SPILLWAY_OR_ACCOUNTS' ||
+        m.type === 'GRAND_EPILOGUE'
+      ) {
+        soundEngine.playMissionChime();
+        const isThief = campaignState.moralBranch === 'thief';
+        if (m.type === 'SPILLWAY_OR_ACCOUNTS' && !isThief) {
+          setCampaignState((prev) => ({ ...prev, damOpened: true }));
+          setFloodOn(false);
+          setFloodStage(5);
+          worldRef.current?.setFlood(false);
+          worldRef.current?.setFloodStage(5);
+        }
+        if (m.type === 'GRAND_EPILOGUE') {
+          setCampaignState((prev) => ({
+            ...prev,
+            damOpened: isThief ? prev.damOpened : true,
+            endingVariant: isThief ? 'empty_towers' : 'morning_redemption',
+          }));
+          if (!isThief) {
+            handleToggleDayNight('day');
+            setFloodOn(false);
+            setFloodStage(0);
+            worldRef.current?.setFlood(false);
+          }
+          completeMission(m);
+          pushStoryBeat(
+            isThief ? 'RAKA · KING OF RONA' : 'RAKA · THE FLOOD PHANTOM',
+            isThief
+              ? 'Every vault in RONA answers to our signal now — the Throne of Ashes is ours, and the streets stay open.'
+              : 'The spillways are wide open, sunlight is breaking over Old Rona, and the people have their city back.',
+            '16-Mission Campaign Complete! Post-Campaign Free Roam unlocked across RONA & Karnataka Countryside.',
+            'mission'
+          );
+          showToast(
+            isThief
+              ? 'ENDING UNLOCKED: THRONE OF ASHES — Full Post-Campaign Free Roam Active!'
+              : 'ENDING UNLOCKED: SUN OVER RONA (ROBIN HOOD) — Full Post-Campaign Free Roam Active!'
+          );
+        } else {
+          completeMission(m);
+          pushStoryBeat(
+            isThief ? 'SYNDICATE COMMS' : 'DR. KAVYA · OLD RONA',
+            isThief
+              ? `${m.title.split('/')[1]?.trim() || m.title} locked down. Moving to the next Koramangala takeover sector.`
+              : `${m.title.split('/')[0]?.trim() || m.title} secured! Old Rona families are breathing easier tonight.`,
+            `Completed ${m.id} (+₹${m.rewardCash.toLocaleString('en-IN')}). Follow the next objective beacon.`,
+            'mission'
+          );
+        }
       }
     };
 
@@ -1492,16 +1572,29 @@ export default function App() {
     world.applyVehicleMods(vehicleMods);
     world.setMouseSensitivity(settings.mouseSensitivity);
     world.setGraphicsQuality(settings.graphicsQuality);
+    world.setDrivingSettings(drivingSettings);
     world.syncCampaignWorldVisuals(campaignState);
     if (fundedPlanNodes.includes('rig')) {
       world.unlockFloodRig();
     }
+    setRetroStatus(world.getRetroStatus());
     return () => {
       world.dispose();
       worldRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showToast]);
+
+  // Live refresh of retro developer diagnostics only when settings/panel/dev badge is open
+  useEffect(() => {
+    if (!retroPanelOpen && !unifiedSettingsOpen && !retroConfig.showDevDiagnostics) return;
+    setRetroStatus(worldRef.current?.getRetroStatus() ?? null);
+    const iv = window.setInterval(() => {
+      const next = worldRef.current?.getRetroStatus() ?? null;
+      if (next) setRetroStatus(next);
+    }, 500);
+    return () => window.clearInterval(iv);
+  }, [retroPanelOpen, unifiedSettingsOpen, retroConfig.showDevDiagnostics]);
 
   // Sync mission beacon, campaign world transformations, and dynamic flood state
   useEffect(() => {
@@ -1589,6 +1682,8 @@ export default function App() {
     missionsDrawerOpen ||
     garageModalOpen ||
     levelSelectorOpen ||
+    unifiedSettingsOpen ||
+    weaponWheelOpen ||
     Boolean(pendingCyberJob);
 
   useEffect(() => {
@@ -1620,6 +1715,8 @@ export default function App() {
     setIronThroneOpen(false);
     setHelipadFinaleOpen(false);
     setLevelSelectorOpen(false);
+    setUnifiedSettingsOpen(false);
+    setWeaponWheelOpen(false);
   }, []);
 
   // Global Keyboard Shortcuts (Zero Conflicts):
@@ -1640,12 +1737,30 @@ export default function App() {
         return;
       }
 
-      if (e.code === hudSettings.controlCenterKey) {
+      if (e.code === 'F8') {
+        e.preventDefault();
+        soundEngine.playUiClick();
+        if (e.shiftKey) {
+          setRetroPanelOpen((v) => !v);
+        } else {
+          setRetroConfig((prev) => {
+            const nextEnabled = !prev.enabled;
+            const updated = worldRef.current?.setRetroConfig({ enabled: nextEnabled }) ?? {
+              ...prev,
+              enabled: nextEnabled,
+            };
+            setRetroStatus(worldRef.current?.getRetroStatus() ?? null);
+            if (nextEnabled) setRetroPanelOpen(true);
+            return updated;
+          });
+        }
+      } else if (e.code === hudSettings.controlCenterKey) {
         e.preventDefault();
         soundEngine.playUiClick();
         setHudControlOpen((v) => !v);
       } else if (e.code === 'Escape') {
         closeAllNonBlockingModals();
+        setRetroPanelOpen(false);
       } else if (flowScreen === 'GAME' && !mirrorOpen && !freezeOpen) {
         if (e.code === 'Tab' || e.code === 'KeyP') {
           e.preventDefault();
@@ -2117,6 +2232,9 @@ export default function App() {
     } else if (m.id === 'M10') {
       worldRef.current?.teleportNear(CAMPAIGN_COORDS.APEX_HELIPAD_ENTRY.x - 8, CAMPAIGN_COORDS.APEX_HELIPAD_ENTRY.z + 10);
       setHelipadFinaleOpen(true);
+    } else {
+      worldRef.current?.teleportNear(m.targetPos.x - 10, m.targetPos.z - 10);
+      showToast(`${m.id} · ${m.title}: Approach the mission beacon and press [E].`);
     }
   };
 
@@ -2189,6 +2307,39 @@ export default function App() {
     worldRef.current?.teleportNear(CAMPAIGN_COORDS.FLOOD_DAM.x + 12, CAMPAIGN_COORDS.FLOOD_DAM.z - 22);
     showToast('Karnataka Countryside — Flood Control Dam ahead! Walk up and press [E] to pull the emergency sluice lever.');
   };
+
+  const handleUpdateRetroConfig = useCallback((patch: Partial<RetroPixelConfig>) => {
+    const updated = worldRef.current?.setRetroConfig(patch) ?? { ...retroConfig, ...patch };
+    setRetroConfig(updated);
+    setRetroStatus(worldRef.current?.getRetroStatus() ?? null);
+  }, [retroConfig]);
+
+  const handleResetRetroConfig = useCallback(() => {
+    const updated = worldRef.current?.setRetroConfig({
+      ...DEFAULT_RETRO_CONFIG,
+      enabled: retroConfig.enabled,
+    }) ?? { ...DEFAULT_RETRO_CONFIG, enabled: retroConfig.enabled };
+    setRetroConfig(updated);
+    setRetroStatus(worldRef.current?.getRetroStatus() ?? null);
+    showToast('Retro Fake-2D tuning reset to defaults (270p Isometric, cool violet shadows).');
+  }, [retroConfig.enabled, showToast]);
+
+  const handleUpdateDrivingSettings = useCallback((patch: Partial<DrivingAssistSettings>) => {
+    setDrivingSettings((prev) => {
+      const next = sanitizeDrivingSettings({ ...prev, ...patch });
+      saveDrivingSettings(next);
+      worldRef.current?.setDrivingSettings(next);
+      return next;
+    });
+  }, []);
+
+  const handleResetDrivingSettings = useCallback(() => {
+    const next = sanitizeDrivingSettings(DEFAULT_DRIVING_SETTINGS);
+    saveDrivingSettings(next);
+    setDrivingSettings(next);
+    worldRef.current?.setDrivingSettings(next);
+    showToast('Driving assist & camera settings reset to defaults.');
+  }, [showToast]);
 
   const enterGameFromSplash = () => {
     setFlowScreen('GAME');
@@ -2456,17 +2607,18 @@ export default function App() {
 
   return (
     <div
-      style={rootGlassStyle}
-      className={`relative w-screen h-screen overflow-hidden bg-[#080c16] text-white ${
+      style={{
+        ...rootGlassStyle,
+        ...(retroConfig.enabled && retroConfig.pixelateHud ? { imageRendering: 'pixelated' as const } : {}),
+      }}
+      className={`relative w-screen h-screen overflow-hidden bg-[#0b0816] text-white ${
         timeMode === 'day' ? 'hud-day-mode' : ''
-      } ${hudSettings.magnificationIntensity <= 0.05 ? 'hud-no-refract' : ''}`}
+      } hud-no-refract`}
     >
-      {/* True Optical Liquid Glass SVG Lens Refraction Filter (backdrop-only, crisp text!) */}
-      <LiquidGlassFilter magnificationIntensity={hudSettings.magnificationIntensity} />
-
       {/* Isolated Three.js RONA WebGL Mount */}
       <div
         ref={canvasMountRef}
+        style={retroConfig.enabled ? { imageRendering: 'pixelated' } : undefined}
         className={`absolute inset-0 w-full h-full transition-[filter] duration-1000 ease-out ${
           isArrested ? 'grayscale contrast-115 brightness-90' : ''
         }`}
@@ -2521,18 +2673,48 @@ export default function App() {
             {hudSettings.playerInfo.wanted && (
               <>
                 <span className="w-px h-3.5 bg-white/20 shrink-0" />
-                <div className="flex items-center gap-0.5 shrink-0" title={`Wanted level ${telemetry.heat}/5`}>
-                  {[1, 2, 3, 4, 5].map((n) => (
+                <div className="flex items-center gap-0.5 shrink-0" title={`Wanted level ${telemetry.heat}/6`}>
+                  {[1, 2, 3, 4, 5, 6].map((n) => (
                     <Star
                       key={n}
                       className={`w-3.5 h-3.5 transition-all ${
                         n <= telemetry.heat
-                          ? 'fill-white text-white drop-shadow-[0_0_6px_rgba(255,255,255,0.65)]'
-                          : 'text-white/28'
+                          ? n >= 5
+                            ? 'fill-[#ff3b5c] text-[#ff3b5c]'
+                            : 'fill-[#ffd23f] text-[#ffd23f]'
+                          : 'text-white/25'
                       }`}
                     />
                   ))}
                 </div>
+              </>
+            )}
+
+            {/* Active Weapon & Ammo Chip — Hidden while driving to keep road HUD uncluttered */}
+            {!telemetry.inVehicle && (
+              <>
+                <span className="w-px h-3.5 bg-white/20 shrink-0" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    setWeaponWheelOpen(true);
+                  }}
+                  className="pointer-events-auto inline-flex items-center gap-1.5 border border-[#09070f] bg-[#241c42] hover:bg-[#ffd23f] hover:text-[#09070f] px-2 py-0.5 text-[11px] font-bold uppercase text-[#ffd23f] transition-none"
+                  title="Open Weapon Wheel & Black-Market Arms Shop (1-6 switch · R reload)"
+                >
+                  <Crosshair className="w-3 h-3" />
+                  <span>{WEAPON_BY_ID[telemetry.weaponInventory.activeId]?.shortName ?? 'BATON'}</span>
+                  {WEAPON_BY_ID[telemetry.weaponInventory.activeId]?.category !== 'melee' && (
+                    <span className="text-[10px] font-mono text-[#2ce8f5]">
+                      {telemetry.weaponInventory.reloading
+                        ? 'RLD'
+                        : `${telemetry.weaponInventory.ammo[telemetry.weaponInventory.activeId]?.mag ?? 0}/${
+                            telemetry.weaponInventory.ammo[telemetry.weaponInventory.activeId]?.reserve ?? 0
+                          }`}
+                    </span>
+                  )}
+                </button>
               </>
             )}
 
@@ -2589,10 +2771,39 @@ export default function App() {
             )}
           </div>
 
-          {/* Persistent Top-Left NEXT Objective Pill (Zero-Ambiguity Guidance) */}
+          {/* Minimal Health + Armor Bar Strip */}
+          {hudSettings.playerInfo.health && (
+            <div className="inline-flex items-center gap-2.5 border-2 border-[#09070f] bg-[#161129] px-2.5 py-1 shadow-[3px_3px_0_#09070f] text-[10px] font-bold uppercase text-[#f7f4ff]">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[#ff3b5c]">HP</span>
+                <div className="w-20 h-2 border border-[#09070f] bg-[#0b0816]">
+                  <div
+                    className="h-full bg-[#ff3b5c]"
+                    style={{ width: `${Math.max(0, Math.min(100, telemetry.playerHealth))}%` }}
+                  />
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[#2ce8f5]">ARM</span>
+                <div className="w-16 h-2 border border-[#09070f] bg-[#0b0816]">
+                  <div
+                    className="h-full bg-[#2ce8f5]"
+                    style={{ width: `${Math.max(0, Math.min(100, telemetry.weaponInventory.armor))}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Single Compact Top-Left Objective Strip (Consolidated — no duplicate floating card) */}
           {hudSettings.missionInfo.objective && (
-            <div className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-cyan-300/30 bg-slate-950/65 px-3.5 py-1.5 text-[12px] font-semibold text-white shadow-[0_10px_28px_rgba(0,0,0,0.45)] backdrop-blur-xl max-w-[min(560px,calc(100vw-48px))]">
-              <span className="truncate">{floatingObjective.nextLine}</span>
+            <div className="pointer-events-auto inline-flex items-center gap-2 border-2 border-[#09070f] bg-[#ffd23f]/95 px-2.5 py-1 text-[11px] font-bold text-[#09070f] shadow-[3px_3px_0_#09070f] max-w-[min(480px,calc(100vw-48px))]">
+              <span className="truncate uppercase tracking-wide">{floatingObjective.nextLine}</span>
+              {hudSettings.missionInfo.timer && floatingObjective.timerSec !== null && (
+                <span className="shrink-0 border border-[#09070f] bg-[#161129] px-1.5 py-0.5 text-[10px] font-mono text-[#ffd23f] tabular-nums">
+                  {floatingObjective.timerSec}s
+                </span>
+              )}
               {activeMission.id === 'M08' && (
                 <button
                   type="button"
@@ -2601,167 +2812,115 @@ export default function App() {
                       ? setIronThroneOpen(true)
                       : setRobinHoodReliefOpen(true)
                   }
-                  className="shrink-0 rounded-full bg-cyan-400/20 border border-cyan-300/40 px-2.5 py-0.5 text-[10.5px] font-bold text-cyan-200 hover:bg-cyan-400/35"
+                  className="shrink-0 border-2 border-[#09070f] bg-[#2ce8f5] px-2 py-0.5 text-[10px] font-bold text-[#09070f] hover:bg-[#7bf3fb]"
                 >
-                  Open Ops
+                  OPEN OPS
                 </button>
               )}
               {telemetry.rowdiesRemaining > 0 && (
-                <span className="shrink-0 rounded-full bg-rose-500/25 border border-rose-400/45 px-2 py-0.5 text-[10.5px] font-bold text-rose-200">
-                  {telemetry.rowdiesRemaining} Hostiles
+                <span className="shrink-0 border-2 border-[#09070f] bg-[#ff3b5c] px-2 py-0.5 text-[10px] font-bold text-white">
+                  {telemetry.rowdiesRemaining} HOSTILES
                 </span>
               )}
             </div>
           )}
 
-          {/* Optional Expanded Health / Stamina / Flood / Police Scanner Strip */}
-          {(hudSettings.playerInfo.health ||
-            hudSettings.playerInfo.stamina ||
-            (hudSettings.notifications.emergencyWarnings && telemetry.floodStage >= 2)) && (
-            <div className="flex flex-wrap items-center gap-2">
-              {(hudSettings.playerInfo.health || hudSettings.playerInfo.stamina) && (
-                <div className="liquid-glass rounded-full px-3.5 py-1.5 flex items-center gap-3 text-[11px]">
-                  {hudSettings.playerInfo.health && (
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-white/65">HP</span>
-                      <div className="w-16 h-1.5 rounded-full bg-white/18 overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-white transition-all"
-                          style={{ width: `${Math.max(0, Math.min(100, telemetry.playerHealth))}%` }}
-                        />
-                      </div>
-                    </div>
-                  )}
-                  {hudSettings.playerInfo.stamina && (
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-white/65">ST</span>
-                      <div className="w-14 h-1.5 rounded-full bg-white/18 overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-white/75 transition-all"
-                          style={{ width: `${Math.max(0, Math.min(100, telemetry.playerStamina))}%` }}
-                        />
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {hudSettings.notifications.emergencyWarnings && telemetry.floodStage >= 2 && (
-                <div className="liquid-glass rounded-full px-3 py-1.5 flex items-center gap-1.5 text-[11.5px] text-white">
-                  <Waves className="w-3.5 h-3.5 text-sky-200" />
-                  <span className="font-medium">
-                    Stage {telemetry.floodStage}: {telemetry.floodStageLabel}
-                  </span>
-                  {telemetry.floodDepthM > 0.1 && (
-                    <span className="text-white/70 tabular-nums">({telemetry.floodDepthM.toFixed(1)}m)</span>
-                  )}
-                  {telemetry.powerOutageActive && (
-                    <span className="text-amber-200 font-medium">· Grid Flicker</span>
-                  )}
-                </div>
+          {hudSettings.notifications.emergencyWarnings && telemetry.floodStage >= 2 && (
+            <div className="inline-flex items-center gap-1.5 border-2 border-[#09070f] bg-[#161129] px-2.5 py-1 text-[10.5px] font-bold text-[#2ce8f5] shadow-[3px_3px_0_#09070f]">
+              <Waves className="w-3.5 h-3.5" />
+              <span>
+                FLOOD STG {telemetry.floodStage}: {telemetry.floodStageLabel}
+              </span>
+              {telemetry.floodDepthM > 0.1 && (
+                <span className="text-[#ffd23f] tabular-nums">({telemetry.floodDepthM.toFixed(1)}m)</span>
               )}
             </div>
           )}
 
           {hudSettings.notifications.policeScanner && telemetry.heat > 0 && (
-            <div className="liquid-glass rounded-full px-3.5 py-1.5 inline-flex items-center gap-2 text-[11.5px] text-white/90">
-              <Shield className="w-3.5 h-3.5 text-rose-300" />
+            <div className="inline-flex items-center gap-2 border-2 border-[#09070f] bg-[#2c0d1f] px-2.5 py-1 text-[10.5px] font-bold text-[#ffd23f] shadow-[3px_3px_0_#09070f]">
+              <Shield className="w-3.5 h-3.5 text-[#ff3b5c]" />
               <span>
-                STF Scanner: {telemetry.policeEvading ? `Evading (${telemetry.evadeTimerSec}s)` : `Nearest unit ${Math.round(telemetry.closestPoliceDist)}m`}
+                STF {telemetry.heat}★: {telemetry.policeEvading ? `EVADING ${telemetry.evadeTimerSec}s` : `${Math.round(telemetry.closestPoliceDist)}m`}
               </span>
             </div>
           )}
         </div>
       )}
 
-      {/* 2. TOP-CENTER — Day / Night Atmosphere Toggle + Sleek HUD Control Center Button */}
+      {/* 2. TOP-CENTER — Clean Consolidated Bar: 1-Click 2.5D/3D Toggle + ONE Unified Settings Button */}
       {showNormalHud && (
-        <div className="fixed top-5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2">
-          <div
-            className="liquid-glass rounded-full p-1 relative grid grid-cols-2 w-[172px]"
-            role="group"
-            aria-label="Atmosphere lighting mode"
-          >
-            {/* Sliding Liquid Glass Thumb */}
-            <div
-              className="absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-full transition-transform duration-300 ease-out pointer-events-none"
-              style={{
-                background: 'var(--glass-thumb)',
-                boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 2px 10px rgba(0, 0, 0, 0.18)',
-                transform: timeMode === 'day' ? 'translateX(0%)' : 'translateX(100%)',
-              }}
-            />
-            <button
-              onClick={() => handleToggleDayNight('day')}
-              className={`relative z-10 py-1.5 rounded-full text-[12.5px] font-medium flex items-center justify-center gap-1.5 transition-colors ${
-                timeMode === 'day' ? 'text-white' : 'text-white/65 hover:text-white'
-              }`}
-            >
-              <Sun className="w-3.5 h-3.5" />
-              Day
-            </button>
-            <button
-              onClick={() => handleToggleDayNight('night')}
-              className={`relative z-10 py-1.5 rounded-full text-[12.5px] font-medium flex items-center justify-center gap-1.5 transition-colors ${
-                timeMode !== 'day' ? 'text-white' : 'text-white/65 hover:text-white'
-              }`}
-            >
-              <Moon className="w-3.5 h-3.5" />
-              Night
-            </button>
-          </div>
-
+        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2">
+          {/* 1-Click 2.5D PIXEL <-> ORIGINAL 3D Toggle */}
           <button
             type="button"
             onClick={() => {
               soundEngine.playUiClick();
-              setHudControlOpen((v) => !v);
+              const nextEnabled = !retroConfig.enabled;
+              handleUpdateRetroConfig({ enabled: nextEnabled });
+              showToast(
+                nextEnabled
+                  ? `2.5D RETRO PIXEL WORLD ON (${retroConfig.targetHeight}p)`
+                  : 'ORIGINAL 3D RENDERING MODE ACTIVE'
+              );
             }}
-            className={`liquid-glass rounded-full h-[38px] px-3 flex items-center gap-1.5 text-[12px] font-medium transition-all ${
-              hudControlOpen ? 'bg-white/24 border-white/45' : 'text-white/85 hover:text-white'
+            className={`border-2 border-[#09070f] h-[36px] px-3 flex items-center gap-1.5 text-[11px] font-bold uppercase shadow-[4px_4px_0_#09070f] whitespace-nowrap transition-none ${
+              retroConfig.enabled
+                ? 'bg-[#ffd23f] text-[#09070f] hover:bg-[#ffe176]'
+                : 'bg-[#2ce8f5] text-[#09070f] hover:bg-[#7bf3fb]'
             }`}
-            title={`HUD Control Center (${hudSettings.controlCenterKey})`}
-            aria-label="Open HUD Control Center"
+            title="Switch instantly between 2.5D Retro Pixel World and Original 3D (F8)"
+            aria-label="Toggle 2.5D Retro Pixel and Original 3D"
           >
-            <Sliders className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">HUD</span>
+            <Grid className="w-3.5 h-3.5" />
+            <span>{retroConfig.enabled ? `2.5D ${retroConfig.targetHeight}p` : '3D MODE'}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={handleSkipCurrentLevel}
-            className="liquid-glass rounded-full h-[38px] px-3.5 flex items-center gap-1.5 text-[12px] font-semibold text-amber-200 hover:text-white hover:bg-amber-400/20 border-amber-300/35 transition-all whitespace-nowrap"
-            title={`Skip ${activeMission.id} (${activeMission.title}) and jump to next level`}
-            aria-label="Skip This Level"
-          >
-            <SkipForward className="w-3.5 h-3.5 text-amber-300" />
-            <span>Skip Level</span>
-          </button>
-
+          {/* ONE Consolidated Settings Button (Display, Visual, Map, HUD, Performance, Levels) */}
           <button
             type="button"
             onClick={() => {
               soundEngine.playUiClick();
-              setLevelSelectorOpen((v) => !v);
+              setUnifiedSettingsOpen((v) => !v);
             }}
-            className={`liquid-glass rounded-full h-[38px] px-3.5 flex items-center gap-1.5 text-[12px] font-semibold transition-all whitespace-nowrap ${
-              levelSelectorOpen
-                ? 'bg-cyan-400/25 border-cyan-300/60 text-white'
-                : 'text-cyan-200 hover:text-white hover:bg-cyan-400/20 border-cyan-300/35'
+            className={`border-2 border-[#09070f] h-[36px] px-3.5 flex items-center gap-1.5 text-[11px] font-bold uppercase shadow-[4px_4px_0_#09070f] whitespace-nowrap transition-none ${
+              unifiedSettingsOpen
+                ? 'bg-[#ff4fd8] text-[#09070f]'
+                : 'bg-[#161129] text-[#f7f4ff] hover:bg-[#241c42]'
             }`}
-            title="Open All 10 Levels & Acts Navigator"
-            aria-label="All Levels"
+            title="Open Unified Settings (Display, Visual, Map, HUD, Performance & Levels)"
+            aria-label="Open Settings"
           >
-            <Layers className="w-3.5 h-3.5 text-cyan-300" />
-            <span>All Levels</span>
+            <Settings className="w-3.5 h-3.5" />
+            <span>SETTINGS</span>
           </button>
         </div>
       )}
 
-      {/* 3. TOP-RIGHT — Contextual Vehicle-Only Speed & Telemetry Pill (Completely Hidden on Foot) */}
-      {showNormalHud && hudSettings.vehicleHud.speed && (
+      {/* Crisp Retro Hit-Marker Crosshair Pulse when Firearm Hits */}
+      {showNormalHud && telemetry.hitMarkerActive && (
+        <div className="fixed inset-0 z-30 pointer-events-none flex items-center justify-center">
+          <div className="w-7 h-7 border-2 border-[#ff3b5c] rotate-45 shadow-[0_0_0_2px_#09070f]" />
+        </div>
+      )}
+
+      {/* Optional Hidden-By-Default Developer Diagnostics Strip */}
+      {retroConfig.showDevDiagnostics && retroStatus && (
+        <div className="fixed top-16 right-4 z-30 pointer-events-none border-2 border-[#09070f] bg-[#120e24] px-2.5 py-1.5 shadow-[4px_4px_0_#09070f] text-[10px] font-bold text-[#f7f4ff] uppercase space-y-0.5">
+          <div className="text-[#ffd23f]">{retroStatus.fps} FPS · {retroStatus.frameTimeMs.toFixed(1)}ms</div>
+          <div className="text-[#2ce8f5]">
+            {retroStatus.enabled ? `${retroStatus.lowResWidth}×${retroStatus.lowResHeight}` : 'NATIVE 3D'} · {retroConfig.qualityPreset}
+          </div>
+          <div className="text-[#d8d1ec]">
+            CAM: {retroStatus.cameraMode === 'retro_ortho' ? 'ORTHO' : '3D'} · DC {retroStatus.drawCalls} · {(retroStatus.triangles / 1000).toFixed(1)}K TRI
+          </div>
+        </div>
+      )}
+
+      {/* 3. TOP-RIGHT — Compact Driving-Only Speed & Flood-Depth Telemetry (Hidden on Foot) */}
+      {showNormalHud && hudSettings.vehicleHud.speed && drivingSettings.vehicleSpeedDisplay && (
         <div
-          className={`fixed top-5 right-5 z-20 pointer-events-none transition-all duration-300 hud-adaptive-layer origin-top-right ${
+          className={`fixed top-5 right-5 z-20 pointer-events-none transition-all duration-200 hud-adaptive-layer origin-top-right ${
             telemetry.inVehicle
               ? 'opacity-100 translate-y-0'
               : 'opacity-0 -translate-y-1.5'
@@ -2770,45 +2929,68 @@ export default function App() {
           aria-hidden={!telemetry.inVehicle}
         >
           {telemetry.inVehicle && (
-            <div className="liquid-glass rounded-full px-4 py-2 flex items-center gap-2.5 text-[13px] text-white whitespace-nowrap">
-              <span className="font-semibold text-[15px] tabular-nums tracking-tight">
-                {telemetry.speedKmh} <span className="text-[12px] font-normal text-white/70">km/h</span>
+            <div className="border-2 border-[#09070f] bg-[#100d1f]/90 px-3 py-1.5 shadow-[3px_3px_0_#09070f] flex items-center gap-2 text-[12px] text-[#f7f4ff] whitespace-nowrap">
+              <span className="font-bold text-[15px] tabular-nums tracking-tight text-[#ffd23f]">
+                {telemetry.speedKmh} <span className="text-[10px] font-semibold uppercase text-[#b8b0d4]">km/h</span>
               </span>
               {hudSettings.vehicleHud.gear && (
                 <>
-                  <span className="w-px h-3.5 bg-white/20" />
-                  <span className="text-[12px] font-semibold tabular-nums text-white/90">
+                  <span className="w-px h-3.5 bg-white/15" />
+                  <span className="text-[11px] font-bold font-mono tabular-nums text-[#2ce8f5]">
                     G{telemetry.currentGear}
                   </span>
                 </>
               )}
               {hudSettings.vehicleHud.vehicleName && (
                 <>
-                  <span className="w-px h-3.5 bg-white/20" />
-                  <span className="text-white/85 font-normal">{telemetry.vehicleLabel}</span>
+                  <span className="w-px h-3.5 bg-white/15 hidden md:block" />
+                  <span className="hidden md:inline text-[11px] text-[#d8d1ec] font-medium max-w-[120px] truncate">
+                    {telemetry.vehicleLabel}
+                  </span>
                 </>
               )}
               {hudSettings.vehicleHud.damage && (
                 <>
-                  <span className="w-px h-3.5 bg-white/20" />
-                  <span className="text-[11.5px] tabular-nums text-white/80">
+                  <span className="w-px h-3.5 bg-white/15" />
+                  <span
+                    className={`text-[11px] font-mono tabular-nums ${
+                      telemetry.vehicleHealth < 35 ? 'text-[#ff3b5c] font-bold' : 'text-[#d8d1ec]'
+                    }`}
+                  >
                     {telemetry.vehicleHealth}%
                   </span>
                 </>
               )}
               {hudSettings.vehicleHud.handbrake && telemetry.handbrakeActive && (
-                <span className="text-[11px] font-medium bg-white/20 px-2 py-0.5 rounded-full">
+                <span className="text-[10px] font-bold bg-[#ffd23f] text-[#09070f] px-1.5 py-0.5">
                   HB
                 </span>
               )}
               {telemetry.drifting && (
-                <span className="text-[11px] font-medium text-white/95 bg-white/18 px-2 py-0.5 rounded-full">
-                  Drift
+                <span className="text-[10px] font-bold bg-[#2ce8f5]/25 border border-[#2ce8f5]/60 text-[#2ce8f5] px-1.5 py-0.5 uppercase">
+                  DRIFT
+                </span>
+              )}
+              {telemetry.floodDepthTier !== 'dry' && !telemetry.engineStalled && (
+                <span
+                  className={`text-[10px] font-bold uppercase px-1.5 py-0.5 border ${
+                    telemetry.floodDepthTier === 'deep'
+                      ? 'bg-[#ff3b5c]/25 border-[#ff3b5c] text-[#ff93a6]'
+                      : telemetry.floodDepthTier === 'moderate'
+                        ? 'bg-[#ffd23f]/20 border-[#ffd23f] text-[#ffd23f]'
+                        : 'bg-[#2ce8f5]/15 border-[#2ce8f5]/60 text-[#8fe9f5]'
+                  }`}
+                >
+                  {telemetry.floodDepthTier === 'deep'
+                    ? 'DEEP WATER'
+                    : telemetry.floodDepthTier === 'moderate'
+                      ? 'FLOOD'
+                      : 'WET'}
                 </span>
               )}
               {telemetry.engineStalled && (
-                <span className="text-[11px] font-semibold text-amber-200 bg-amber-500/25 border border-amber-300/35 px-2 py-0.5 rounded-full flex items-center gap-1">
-                  <AlertTriangle className="w-3 h-3" /> Stalled
+                <span className="text-[10px] font-bold text-[#ffd23f] bg-[#ff3b5c]/30 border border-[#ff3b5c] px-1.5 py-0.5 flex items-center gap-1 uppercase">
+                  <AlertTriangle className="w-3 h-3" /> STALLED
                 </span>
               )}
             </div>
@@ -2886,45 +3068,18 @@ export default function App() {
         />
       )}
 
-      {/* 4. LEFT SIDE (above radar) — Floating Liquid Glass Mission / Contract Objective */}
-      {showNormalHud && hudSettings.missionInfo.objective && (
-        <div
-          className="fixed bottom-[216px] left-5 z-20 w-[274px] max-w-[calc(100vw-2.5rem)] pointer-events-none hud-adaptive-layer origin-bottom-left"
-          style={{ transform: `scale(${hudSettings.scale})` }}
-          aria-label="Current objective"
-        >
-          <div className="liquid-glass-objective px-3.5 py-2.5 space-y-0.5">
-            <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-white/62">
-              <span className="truncate">{floatingObjective.eyebrow}</span>
-              {hudSettings.missionInfo.timer && floatingObjective.timerSec !== null && (
-                <span className="tabular-nums text-white/90 font-semibold shrink-0">
-                  {floatingObjective.timerSec}s
-                </span>
-              )}
-            </div>
-            <p className="text-[13.5px] font-medium text-white leading-snug">
-              {floatingObjective.sentence}
-            </p>
-            <div className="flex items-center justify-between gap-2 pt-0.5 text-[12px] text-white/70 tabular-nums">
-              <span>{hudSettings.missionInfo.distance ? floatingObjective.distance : ''}</span>
-              {hudSettings.missionInfo.rewards && floatingObjective.rewardCash ? (
-                <span className="text-white/85 font-medium">
-                  ₹{floatingObjective.rewardCash.toLocaleString('en-IN')}
-                </span>
-              ) : null}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 5. BOTTOM-LEFT — Circular Glass Radar (or Expanded Minimap) + Turn-by-Turn */}
+      {/* 4. COMPACT CIRCULAR RETRO MINIMAP (Configurable Corner, Size, Opacity & Road Guidance) */}
       {showNormalHud && (hudSettings.navigation.circularRadar || hudSettings.navigation.expandedMinimap) && (
         <div
-          className="fixed bottom-5 left-5 z-20 hidden sm:block hud-adaptive-layer origin-bottom-left"
+          className={`fixed z-20 hidden sm:block hud-adaptive-layer ${
+            hudSettings.minimapPosition === 'bottom-right'
+              ? 'bottom-4 right-4 origin-bottom-right'
+              : hudSettings.minimapPosition === 'top-right'
+                ? 'top-16 right-4 origin-top-right'
+                : 'bottom-4 left-4 origin-bottom-left'
+          }`}
           style={{
-            transform: `scale(${
-              hudSettings.scale * (hudSettings.navigation.expandedMinimap ? 1.2 : 1)
-            })`,
+            transform: `scale(${hudSettings.scale})`,
           }}
         >
           <MinimapCanvas
@@ -2932,6 +3087,11 @@ export default function App() {
             zoomLevel={mapZoom}
             onChangeZoom={setMapZoom}
             onOpenFullMap={() => setFullMapOpen(true)}
+            sizePx={hudSettings.navigation.expandedMinimap ? 176 : hudSettings.minimapSizePx ?? 144}
+            opacity={hudSettings.minimapOpacity ?? 0.88}
+            rotateWithHeading={Boolean(hudSettings.minimapRotate)}
+            showPois={hudSettings.navigation.pois}
+            roadGuidance={drivingSettings.roadGuidance && hudSettings.navigation.gpsRoute}
           />
         </div>
       )}
@@ -3015,11 +3175,12 @@ export default function App() {
         </div>
       )}
 
-      {/* STORY-FIRST BOTTOM FROSTED GLASS DIALOGUE + BRACKETED EXPLANATION STRIP */}
+      {/* COMPACT AUTO-COLLAPSING STORY DIALOGUE STRIP (Auto-hides during fast driving) */}
       {showNormalHud && hudSettings.missionInfo.storyStrip && !toast && !telemetry.nearMissionAction && (
         <StoryDialogueStrip
           entry={activeStoryBeat}
           opacity={hudSettings.storyStripOpacity ?? settings.storyStripOpacity ?? 0.72}
+          isDrivingFast={telemetry.inVehicle && telemetry.speedKmh >= 18}
           onOpenBacklog={() => {
             setPhoneInitialTab('story');
             setPhoneOpen(true);
@@ -3027,7 +3188,7 @@ export default function App() {
         />
       )}
 
-      {/* 6. BOTTOM-CENTER — Adaptive Liquid Glass Quick Dock */}
+      {/* 6. BOTTOM-CENTER — Contextual Quick Dock (Slim Driving Bar while Driving, Full Dock on Foot) */}
       {showNormalHud &&
         (hudSettings.quickAccess.burner ||
           hudSettings.quickAccess.map ||
@@ -3036,125 +3197,160 @@ export default function App() {
           hudSettings.quickAccess.wardrobe ||
           hudSettings.quickAccess.evidence) && (
           <div
-            className="fixed bottom-5 left-1/2 -translate-x-1/2 z-30 hud-adaptive-layer origin-bottom"
+            className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 hud-adaptive-layer origin-bottom"
             style={{ transform: `translateX(-50%) scale(${hudSettings.scale})` }}
           >
-            <nav
-              className="liquid-glass rounded-full px-2 py-1.5 flex items-center gap-1"
-              aria-label="Primary controls"
-            >
-              {hudSettings.quickAccess.burner && (
-                <button
-                  onClick={() => {
-                    soundEngine.init();
-                    soundEngine.playUiClick();
-                    setBurnerOpen(true);
-                    setMessages((prev) => prev.map((m) => ({ ...m, unread: false })));
-                  }}
-                  className="relative px-3.5 py-1.5 rounded-full hover:bg-white/15 active:bg-white/22 text-[13px] font-medium text-white flex items-center gap-2 transition-colors whitespace-nowrap"
-                >
-                  <Smartphone className="w-3.5 h-3.5 text-white/90" />
-                  <span>Burner</span>
-                  <span className="liquid-glass-keycap">Tab</span>
-                  {unreadMsgCount > 0 && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-white absolute top-1.5 right-2" />
-                  )}
-                </button>
-              )}
-
-              {hudSettings.quickAccess.map && (
-                <button
-                  onClick={() => {
-                    soundEngine.playUiClick();
-                    setFullMapOpen(true);
-                  }}
-                  className="px-3.5 py-1.5 rounded-full hover:bg-white/15 active:bg-white/22 text-[13px] font-medium text-white flex items-center gap-2 transition-colors whitespace-nowrap"
-                >
-                  <MapIcon className="w-3.5 h-3.5 text-white/90" />
-                  <span>Map</span>
-                  <span className="liquid-glass-keycap">M</span>
-                </button>
-              )}
-
-              {hudSettings.quickAccess.jobBoard && (
-                <button
-                  onClick={() => {
-                    soundEngine.playUiClick();
-                    setJobsModalTab('contracts');
-                    setMissionsDrawerOpen(true);
-                  }}
-                  className="px-3.5 py-1.5 rounded-full hover:bg-white/15 active:bg-white/22 text-[13px] font-medium text-white flex items-center gap-2 transition-colors whitespace-nowrap"
-                >
-                  <Briefcase className="w-3.5 h-3.5 text-white/90" />
-                  <span>Jobs</span>
-                  <span className="liquid-glass-keycap">J</span>
-                </button>
-              )}
-
-              {hudSettings.quickAccess.garage && (
-                <button
-                  onClick={() => {
-                    soundEngine.playUiClick();
-                    setGarageModalTab('garage');
-                    setGarageModalOpen(true);
-                  }}
-                  className="px-3 py-1.5 rounded-full hover:bg-white/15 text-[13px] font-medium text-white flex items-center gap-1.5 transition-colors whitespace-nowrap"
-                >
-                  <Wrench className="w-3.5 h-3.5 text-white/90" />
-                  <span>Garage</span>
-                </button>
-              )}
-
-              {hudSettings.quickAccess.wardrobe && (
-                <button
-                  onClick={() => {
-                    soundEngine.playUiClick();
-                    setWardrobeOpen(true);
-                  }}
-                  className="px-3 py-1.5 rounded-full hover:bg-white/15 text-[13px] font-medium text-white flex items-center gap-1.5 transition-colors whitespace-nowrap"
-                >
-                  <Shirt className="w-3.5 h-3.5 text-white/90" />
-                  <span>Outfit</span>
-                </button>
-              )}
-
-              {hudSettings.quickAccess.evidence && (
-                <button
-                  onClick={() => {
-                    soundEngine.playUiClick();
-                    setGarageModalTab('evidence');
-                    setGarageModalOpen(true);
-                  }}
-                  className="px-3 py-1.5 rounded-full hover:bg-white/15 text-[13px] font-medium text-white flex items-center gap-1.5 transition-colors whitespace-nowrap"
-                >
-                  <FileSearch className="w-3.5 h-3.5 text-white/90" />
-                  <span>Evidence</span>
-                </button>
-              )}
-
-              {hudSettings.quickAccess.radio && telemetry.inVehicle && (
-                <button
-                  onClick={() => {
-                    soundEngine.init();
-                    setRadioState(soundEngine.nextRadioStation());
-                  }}
-                  className="px-3 py-1.5 rounded-full hover:bg-white/15 text-[12.5px] font-medium text-white flex items-center gap-1.5 transition-colors whitespace-nowrap"
-                  title="Switch RONA FM station (R)"
-                >
-                  <Radio className="w-3.5 h-3.5 text-white/90" />
-                  <span className="liquid-glass-keycap">R</span>
-                </button>
-              )}
-
-              <button
-                onClick={() => setHudHidden(true)}
-                className="px-3.5 py-1.5 rounded-full hover:bg-white/15 active:bg-white/22 text-[13px] font-medium text-white/85 hover:text-white flex items-center gap-2 transition-colors whitespace-nowrap"
+            {telemetry.inVehicle ? (
+              <nav
+                className="border-2 border-[#09070f] bg-[#100d1f]/88 px-2.5 py-1 shadow-[3px_3px_0_#09070f] flex items-center gap-1.5 text-[11px] text-[#e6e0f8]"
+                aria-label="Driving controls"
               >
-                <EyeOff className="w-3.5 h-3.5 text-white/85" />
-                <span>Hide HUD</span>
-                <span className="liquid-glass-keycap">H</span>
-              </button>
-            </nav>
+                <span className="hidden md:inline-flex items-center gap-1.5 px-1.5 text-[10.5px] font-mono text-[#b8b0d4]">
+                  <span className="text-[#ffd23f] font-bold">WASD</span> Drive
+                  <span className="text-white/25">·</span>
+                  <span className="text-[#ffd23f] font-bold">Space</span> Brake
+                  <span className="text-white/25">·</span>
+                  <span className="text-[#ffd23f] font-bold">F</span> Exit
+                </span>
+                {hudSettings.quickAccess.map && (
+                  <button
+                    onClick={() => {
+                      soundEngine.playUiClick();
+                      setFullMapOpen(true);
+                    }}
+                    className="px-2 py-0.5 hover:bg-white/15 text-[11px] font-semibold text-white flex items-center gap-1 whitespace-nowrap"
+                  >
+                    <MapIcon className="w-3 h-3 text-[#2ce8f5]" />
+                    <span>Map</span>
+                    <span className="text-[10px] font-mono text-white/60">[M]</span>
+                  </button>
+                )}
+                {hudSettings.quickAccess.radio && (
+                  <button
+                    onClick={() => {
+                      soundEngine.init();
+                      setRadioState(soundEngine.nextRadioStation());
+                    }}
+                    className="px-2 py-0.5 hover:bg-white/15 text-[11px] font-semibold text-white flex items-center gap-1 whitespace-nowrap"
+                    title="Switch RONA FM station (R)"
+                  >
+                    <Radio className="w-3 h-3 text-[#ffd23f]" />
+                    <span className="text-[10px] font-mono text-white/60">[R]</span>
+                  </button>
+                )}
+                <button
+                  onClick={() => setHudHidden(true)}
+                  className="px-2 py-0.5 hover:bg-white/15 text-[11px] font-medium text-white/80 hover:text-white flex items-center gap-1 whitespace-nowrap"
+                  title="Hide HUD (H)"
+                >
+                  <EyeOff className="w-3 h-3" />
+                  <span className="text-[10px] font-mono text-white/60">[H]</span>
+                </button>
+              </nav>
+            ) : (
+              <nav
+                className="liquid-glass rounded-full px-2 py-1.5 flex items-center gap-1"
+                aria-label="Primary controls"
+              >
+                {hudSettings.quickAccess.burner && (
+                  <button
+                    onClick={() => {
+                      soundEngine.init();
+                      soundEngine.playUiClick();
+                      setBurnerOpen(true);
+                      setMessages((prev) => prev.map((m) => ({ ...m, unread: false })));
+                    }}
+                    className="relative px-3.5 py-1.5 rounded-full hover:bg-white/15 active:bg-white/22 text-[13px] font-medium text-white flex items-center gap-2 transition-colors whitespace-nowrap"
+                  >
+                    <Smartphone className="w-3.5 h-3.5 text-white/90" />
+                    <span>Burner</span>
+                    <span className="liquid-glass-keycap">Tab</span>
+                    {unreadMsgCount > 0 && (
+                      <span className="w-1.5 h-1.5 rounded-full bg-white absolute top-1.5 right-2" />
+                    )}
+                  </button>
+                )}
+
+                {hudSettings.quickAccess.map && (
+                  <button
+                    onClick={() => {
+                      soundEngine.playUiClick();
+                      setFullMapOpen(true);
+                    }}
+                    className="px-3.5 py-1.5 rounded-full hover:bg-white/15 active:bg-white/22 text-[13px] font-medium text-white flex items-center gap-2 transition-colors whitespace-nowrap"
+                  >
+                    <MapIcon className="w-3.5 h-3.5 text-white/90" />
+                    <span>Map</span>
+                    <span className="liquid-glass-keycap">M</span>
+                  </button>
+                )}
+
+                {hudSettings.quickAccess.jobBoard && (
+                  <button
+                    onClick={() => {
+                      soundEngine.playUiClick();
+                      setJobsModalTab('contracts');
+                      setMissionsDrawerOpen(true);
+                    }}
+                    className="px-3.5 py-1.5 rounded-full hover:bg-white/15 active:bg-white/22 text-[13px] font-medium text-white flex items-center gap-2 transition-colors whitespace-nowrap"
+                  >
+                    <Briefcase className="w-3.5 h-3.5 text-white/90" />
+                    <span>Jobs</span>
+                    <span className="liquid-glass-keycap">J</span>
+                  </button>
+                )}
+
+                {hudSettings.quickAccess.garage && (
+                  <button
+                    onClick={() => {
+                      soundEngine.playUiClick();
+                      setGarageModalTab('garage');
+                      setGarageModalOpen(true);
+                    }}
+                    className="px-3 py-1.5 rounded-full hover:bg-white/15 text-[13px] font-medium text-white flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                  >
+                    <Wrench className="w-3.5 h-3.5 text-white/90" />
+                    <span>Garage</span>
+                  </button>
+                )}
+
+                {hudSettings.quickAccess.wardrobe && (
+                  <button
+                    onClick={() => {
+                      soundEngine.playUiClick();
+                      setWardrobeOpen(true);
+                    }}
+                    className="px-3 py-1.5 rounded-full hover:bg-white/15 text-[13px] font-medium text-white flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                  >
+                    <Shirt className="w-3.5 h-3.5 text-white/90" />
+                    <span>Outfit</span>
+                  </button>
+                )}
+
+                {hudSettings.quickAccess.evidence && (
+                  <button
+                    onClick={() => {
+                      soundEngine.playUiClick();
+                      setGarageModalTab('evidence');
+                      setGarageModalOpen(true);
+                    }}
+                    className="px-3 py-1.5 rounded-full hover:bg-white/15 text-[13px] font-medium text-white flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                  >
+                    <FileSearch className="w-3.5 h-3.5 text-white/90" />
+                    <span>Evidence</span>
+                  </button>
+                )}
+
+                <button
+                  onClick={() => setHudHidden(true)}
+                  className="px-3.5 py-1.5 rounded-full hover:bg-white/15 active:bg-white/22 text-[13px] font-medium text-white/85 hover:text-white flex items-center gap-2 transition-colors whitespace-nowrap"
+                >
+                  <EyeOff className="w-3.5 h-3.5 text-white/85" />
+                  <span>Hide HUD</span>
+                  <span className="liquid-glass-keycap">H</span>
+                </button>
+              </nav>
+            )}
           </div>
         )}
 
@@ -4219,6 +4415,88 @@ export default function App() {
         onReplayPrologue={() => {
           setLevelSelectorOpen(false);
           setPrologueOpen(true);
+        }}
+      />
+
+      <RetroPixelPanel
+        open={retroPanelOpen}
+        config={retroConfig}
+        status={retroStatus}
+        onClose={() => setRetroPanelOpen(false)}
+        onUpdate={handleUpdateRetroConfig}
+        onReset={handleResetRetroConfig}
+      />
+
+      {/* ONE CONSOLIDATED SETTINGS PANEL (DISPLAY · DRIVE · VISUAL · MAP · HUD · PERF) */}
+      <UnifiedSettingsPanel
+        open={unifiedSettingsOpen}
+        onClose={() => setUnifiedSettingsOpen(false)}
+        retroConfig={retroConfig}
+        retroStatus={retroStatus}
+        onUpdateRetro={handleUpdateRetroConfig}
+        onResetRetro={handleResetRetroConfig}
+        drivingSettings={drivingSettings}
+        onUpdateDriving={handleUpdateDrivingSettings}
+        onResetDriving={handleResetDrivingSettings}
+        hudSettings={hudSettings}
+        onUpdateHud={updateHudSettings}
+        mapZoom={mapZoom}
+        onChangeMapZoom={setMapZoom}
+        timeMode={timeMode}
+        onToggleDayNight={handleToggleDayNight}
+        masterVolume={settings.masterVolume}
+        muted={muted}
+        onChangeVolume={(vol) => {
+          setSettings((prev) => ({ ...prev, masterVolume: vol }));
+          soundEngine.setMasterVolume(vol);
+        }}
+        onToggleMute={() => {
+          const next = !muted;
+          setMuted(next);
+          soundEngine.setMuted(next);
+        }}
+        onSaveCampaign={() => {
+          performSave(true);
+          setUnifiedSettingsOpen(false);
+        }}
+        onOpenLevels={() => {
+          setUnifiedSettingsOpen(false);
+          setLevelSelectorOpen(true);
+        }}
+        onSkipLevel={() => {
+          setUnifiedSettingsOpen(false);
+          handleSkipCurrentLevel();
+        }}
+      />
+
+      {/* BRUTALIST RETRO WEAPON WHEEL & BLACK-MARKET ARMS SHOP */}
+      <WeaponWheelModal
+        open={weaponWheelOpen}
+        inventory={telemetry.weaponInventory}
+        cash={cash}
+        onClose={() => setWeaponWheelOpen(false)}
+        onSelectWeapon={(id: WeaponId) => {
+          worldRef.current?.selectWeapon(id);
+          setWeaponWheelOpen(false);
+        }}
+        onBuyWeapon={(weapon: WeaponDef) => {
+          if (cash < weapon.priceCash) return;
+          setCash((c) => c - weapon.priceCash);
+          worldRef.current?.unlockWeapon(weapon.id);
+          showToast(`Acquired ${weapon.name}!`);
+        }}
+        onBuyAmmo={(weapon: WeaponDef) => {
+          if (cash < weapon.ammoPackPrice) return;
+          setCash((c) => c - weapon.ammoPackPrice);
+          worldRef.current?.addWeaponAmmo(weapon.id, weapon.ammoPackCount);
+          showToast(`Loaded +${weapon.ammoPackCount} rounds for ${weapon.shortName}.`);
+        }}
+        onBuyArmor={() => {
+          const armorCost = 8000;
+          if (cash < armorCost) return;
+          setCash((c) => c - armorCost);
+          worldRef.current?.refillArmor(100);
+          showToast('Kevlar Body Armor refilled to 100%!');
         }}
       />
 

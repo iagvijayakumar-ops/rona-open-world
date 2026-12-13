@@ -181,9 +181,9 @@ export class WorldChunkManager {
       roughnessMap: textures.asphaltRoughness,
       emissive: new THREE.Color(0xffffff),
       emissiveMap: textures.asphaltEmissive,
-      emissiveIntensity: 0.22,
-      roughness: 0.92,
-      metalness: 0.22,
+      emissiveIntensity: 0.14,
+      roughness: 0.88,
+      metalness: 0.18,
     });
 
     this.billboardMats = textures.billboards.map(

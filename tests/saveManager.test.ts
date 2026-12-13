@@ -104,7 +104,7 @@ test('migrates legacy v2 save with balanced graphicsQuality and clamps out-of-ra
   assert.equal(diag.data.cash, 0);
   assert.equal(diag.data.rep, 10);
   assert.equal(diag.data.trace, 100);
-  assert.equal(diag.data.missionIdx, 9);
+  assert.equal(diag.data.missionIdx, 15);
   assert.deepEqual(diag.data.completedMissions, ['M01']);
   assert.equal(diag.data.settings.graphicsQuality, 'medium');
   assert.equal(diag.data.settings.mouseSensitivity, 2.2);

@@ -59,6 +59,13 @@ import {
   PoliceAiState,
 } from './policeAndWeatherMath';
 import {
+  loadRetroConfig,
+  RetroPixelConfig,
+  saveRetroConfig,
+} from './retro/retroConfig';
+import { RetroPipelineStatus, RetroPixelPipeline } from './retro/RetroPixelPipeline';
+import { RetroVegetationSystem } from './retro/RetroVegetation';
+import {
   BirdFlockRig,
   buildCampaignWorldLandmarks,
   CAMPAIGN_COORDS,
@@ -68,6 +75,30 @@ import {
   DynamicSkyRig,
 } from './skyAndEnvironment';
 import { CampaignBranchState } from './campaignState';
+import {
+  createInitialWeaponInventory,
+  quantizeAimDirection16,
+  WEAPON_BY_ID,
+  WEAPON_CATALOG,
+  WeaponId,
+  WeaponInventoryState,
+} from './weaponSystem';
+import {
+  classifyFloodDepthTier,
+  computeCameraLookAheadOffset,
+  computeFloodDepthAt,
+  computeGentleRoadAssistYawDelta,
+  computeSmoothedSteerInput,
+  computeSpeedSensitiveSteerGain,
+  DEFAULT_DRIVING_SETTINGS,
+  DrivingAssistSettings,
+  evaluateVehicleFloodPhysics,
+  FloodDepthTier,
+  loadDrivingSettings,
+  resolveCameraShakeMultiplier,
+  resolveCameraSmoothingFactor,
+  sanitizeDrivingSettings,
+} from './drivingAndFloodMath';
 
 export type CutsceneShot = CutsceneBeat['cameraShot'] | null;
 export type TimeOfDay = 'day' | 'dusk' | 'night';
@@ -101,6 +132,7 @@ export interface WorldTelemetry {
   floodStage: number;
   floodStageLabel: string;
   floodDepthM: number;
+  floodDepthTier: FloodDepthTier;
   powerOutageActive: boolean;
   vehicleHealth: number;
   currentGear: number;
@@ -157,6 +189,8 @@ export interface WorldTelemetry {
   pumpAuditLured: boolean;
   guardCones: { x: number; z: number; yaw: number; range: number; state: 'calm' | 'investigating' | 'stunned' }[];
   rowdiesRemaining: number;
+  weaponInventory: WeaponInventoryState;
+  hitMarkerActive: boolean;
 }
 
 interface BuildingCollider {
@@ -308,6 +342,8 @@ const _camLookTarget = new THREE.Vector3();
 const _camForward = new THREE.Vector3();
 const _camRight = new THREE.Vector3();
 const _moveDir = new THREE.Vector3();
+const _activePlayerPos = new THREE.Vector3();
+const _roadDummy = new THREE.Object3D();
 
 export class NagaraWorld {
   private container: HTMLElement;
@@ -315,6 +351,8 @@ export class NagaraWorld {
   private renderer: THREE.WebGLRenderer;
   private composer!: EffectComposer;
   private bloomPass!: UnrealBloomPass;
+  private retroPipeline!: RetroPixelPipeline;
+  private retroVegetation!: RetroVegetationSystem;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private textures: ProceduralTextures;
@@ -346,11 +384,22 @@ export class NagaraWorld {
   private rowdyAmbushIds = new Set<string>();
   private sunLight!: THREE.DirectionalLight;
   private hemiLight!: THREE.HemisphereLight;
+  private playerNightLight!: THREE.PointLight;
+  private vehicleHeadlight!: THREE.SpotLight;
+  private headlightBeamMesh!: THREE.Mesh;
+  private roadDetailMeshes: THREE.InstancedMesh[] = [];
   private neonPools: { light: THREE.PointLight; baseIntensity: number }[] = [];
   private fog!: THREE.FogExp2;
   private timeOfDay: TimeOfDay = 'night';
   private dayBlend = 0;
   private targetDayBlend = 0;
+
+  // Driving Assistance, Steering Smoothing & Camera Stabilization
+  private drivingSettings: DrivingAssistSettings = loadDrivingSettings();
+  private steerInputSmoothed = 0;
+  private chaseLookAheadX = 0;
+  private chaseLookAheadZ = 0;
+  private chaseObstructionScale = 1.0;
 
   // Infinite 5x5 Procedural City Streaming
   private chunkManager!: WorldChunkManager;
@@ -421,6 +470,17 @@ export class NagaraWorld {
   private mouseDownX = 0;
   private mouseDownY = 0;
   private mouseMovedDist = 0;
+
+  // 6-Weapon Arsenal, Armor, Pixel Bullet Tracers & Vehicle Smoke/Fire FX
+  private weaponInventory: WeaponInventoryState = createInitialWeaponInventory();
+  private muzzleFlashLight: THREE.PointLight | null = null;
+  private muzzleFlashTimer = 0;
+  private fireCooldown = 0;
+  private reloadTimer = 0;
+  private hitMarkerTimer = 0;
+  private bulletTracers: { mesh: THREE.Mesh; life: number; maxLife: number }[] = [];
+  private smokePuffs: { mesh: THREE.Mesh; vx: number; vy: number; vz: number; life: number; maxLife: number }[] = [];
+  private smokeSpawnAccum = 0;
 
   private vehicleEnterTimer = 0;
   private pendingEnterVehicle: DrivableVehicle | null = null;
@@ -571,8 +631,12 @@ export class NagaraWorld {
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
 
+    // Modular, non-destructive Fake-2D Retro Pixel-Art Pipeline (dormant until toggled)
+    this.retroPipeline = new RetroPixelPipeline(this.renderer, w, h, loadRetroConfig());
+
     this.textures = createProceduralTextures(this.renderer.capabilities.getMaxAnisotropy());
     this.chunkManager = new WorldChunkManager(this.scene, this.textures);
+    this.playerRoot.userData.retroRole = 'player';
     this.scene.add(this.playerRoot);
 
     // Spawn Raka immediately with articulated detective rig & cloth cape physics (zero delay!)
@@ -586,6 +650,12 @@ export class NagaraWorld {
     this.buildWeatherAndFlood();
     this.buildMissionBeacon();
     this.buildRogueDroneAndEvidence();
+    if (this.skyDome) this.skyDome.userData.retroSkipMaterial = true;
+    if (this.floodMesh) this.floodMesh.userData.retroSkipMaterial = true;
+    this.retroVegetation = new RetroVegetationSystem(this.scene, (x, z) => getInfiniteGroundHeightAt(x, z));
+    this.retroVegetation.setEnabled(
+      this.retroPipeline.isEnabled() && this.retroPipeline.getConfig().vegetationSpriteMode
+    );
 
     this.enterInterior('SAFEHOUSE', true);
     this.applyDayBlendVisuals(0);
@@ -607,6 +677,9 @@ export class NagaraWorld {
       }
       if (this.cutsceneShot) {
         this.setCutsceneShot(this.cutsceneShot);
+      }
+      if (this.retroPipeline.isEnabled()) {
+        this.retroPipeline.applyRetroMaterials(this.scene, this.playerRoot);
       }
     });
 
@@ -647,6 +720,63 @@ export class NagaraWorld {
     this.sunLight.shadow.bias = -0.0005;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
+
+    // Protagonist Nighttime Soft Warm Environmental Visibility Glow Light (follows Raka smoothly)
+    this.playerNightLight = new THREE.PointLight(0xffdfb0, 12, 24, 1.5);
+    this.playerNightLight.position.set(0, 3.2, 0);
+    this.scene.add(this.playerNightLight);
+
+    // Single Shared Vehicle Headlight Rig (illuminates the road ahead at night/dusk/storm with zero light spam)
+    this.vehicleHeadlight = new THREE.SpotLight(0xfff1d6, 0, 42, Math.PI / 4.2, 0.65, 1.4);
+    this.vehicleHeadlight.position.set(0, 1.2, 0);
+    this.vehicleHeadlight.target.position.set(0, 0.2, 16);
+    this.vehicleHeadlight.castShadow = false;
+    this.scene.add(this.vehicleHeadlight);
+    this.scene.add(this.vehicleHeadlight.target);
+
+    // Subtle soft road-cone ground pool projected ahead of the active vehicle (retro + 3D readable)
+    const beamCanvas = document.createElement('canvas');
+    beamCanvas.width = 128;
+    beamCanvas.height = 128;
+    const bctx = beamCanvas.getContext('2d');
+    if (bctx) {
+      const grad = bctx.createRadialGradient(64, 120, 4, 64, 72, 92);
+      grad.addColorStop(0, 'rgba(255, 244, 214, 0.52)');
+      grad.addColorStop(0.45, 'rgba(255, 232, 186, 0.22)');
+      grad.addColorStop(1, 'rgba(255, 224, 170, 0.0)');
+      bctx.fillStyle = grad;
+      bctx.beginPath();
+      bctx.moveTo(46, 126);
+      bctx.lineTo(82, 126);
+      bctx.lineTo(122, 8);
+      bctx.lineTo(6, 8);
+      bctx.closePath();
+      bctx.fill();
+    }
+    const beamTex = new THREE.CanvasTexture(beamCanvas);
+    beamTex.colorSpace = THREE.SRGBColorSpace;
+    const beamGeo = new THREE.PlaneGeometry(7.2, 18.5);
+    beamGeo.rotateX(-Math.PI / 2);
+    beamGeo.translate(0, 0, 9.6);
+    const beamMat = new THREE.MeshBasicMaterial({
+      map: beamTex,
+      transparent: true,
+      opacity: 0.55,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    beamMat.userData.retroSkipMaterial = true;
+    this.headlightBeamMesh = new THREE.Mesh(beamGeo, beamMat);
+    this.headlightBeamMesh.visible = false;
+    this.headlightBeamMesh.userData.retroSkipMaterial = true;
+    this.scene.add(this.headlightBeamMesh);
+
+    // Muzzle flash / explosion dynamic burst light
+    this.muzzleFlashLight = new THREE.PointLight(0xffb444, 0, 14, 1.6);
+    this.scene.add(this.muzzleFlashLight);
 
     // Balanced realistic streetlamp pools (warm sodium amber + subtle street accents)
     const poolDefs: [number, number, number, number, number, number][] = [
@@ -858,15 +988,15 @@ export class NagaraWorld {
     ground.receiveShadow = true;
     this.scene.add(ground);
 
-    // Rain-slicked dark asphalt with realistic puddles
+    // Rain-slicked dark asphalt with clear markings and restrained emissive (zero neon track glare)
     const roadMat = new THREE.MeshStandardMaterial({
       map: this.textures.asphalt,
       roughnessMap: this.textures.asphaltRoughness,
       emissive: new THREE.Color(0xffffff),
       emissiveMap: this.textures.asphaltEmissive,
-      emissiveIntensity: 0.22,
-      roughness: 0.92,
-      metalness: 0.22,
+      emissiveIntensity: 0.14,
+      roughness: 0.88,
+      metalness: 0.18,
     });
     this.coreRoadMat = roadMat;
     ROAD_COORDS.forEach((c) => {
@@ -882,6 +1012,9 @@ export class NagaraWorld {
       roadX.receiveShadow = true;
       this.scene.add(roadX);
     });
+
+    // Instanced Road Readability Props (1 draw call each): Cat's-eye shoulder reflectors, crosswalk bars & flood-zone warning bollards
+    this.buildInstancedRoadNavigationCues();
 
     const addPortal = (
       id: Exclude<InteriorId, 'EXTERIOR'>,
@@ -909,6 +1042,102 @@ export class NagaraWorld {
     EXTRA_INTERIOR_CONFIGS.forEach((cfg) => {
       addPortal(cfg.id, cfg.doorLabel, cfg.doorPos.clone(), cfg.exitPos.clone(), cfg.ringColor);
     });
+  }
+
+  private buildInstancedRoadNavigationCues() {
+    // 1. Subtle roadside cat's-eye curb reflectors along all 60m avenues (keeps road boundaries crisp in flood & night)
+    const reflectorPositions: [number, number][] = [];
+    for (const roadCoord of ROAD_COORDS) {
+      for (let d = -168; d <= 168; d += 12) {
+        if (ROAD_COORDS.some((cross) => Math.abs(d - cross) < 9.5)) continue;
+        reflectorPositions.push([roadCoord - 6.85, d], [roadCoord + 6.85, d]);
+        reflectorPositions.push([d, roadCoord - 6.85], [d, roadCoord + 6.85]);
+      }
+    }
+    const reflGeo = new THREE.BoxGeometry(0.28, 0.14, 0.42);
+    const reflMat = new THREE.MeshStandardMaterial({
+      color: 0xe2b646,
+      emissive: 0xd99b26,
+      emissiveIntensity: 0.55,
+      roughness: 0.35,
+    });
+    const reflInst = new THREE.InstancedMesh(reflGeo, reflMat, reflectorPositions.length);
+    reflInst.userData.retroNoFade = true;
+    for (let i = 0; i < reflectorPositions.length; i++) {
+      _roadDummy.position.set(reflectorPositions[i][0], 0.09, reflectorPositions[i][1]);
+      _roadDummy.rotation.set(0, 0, 0);
+      _roadDummy.scale.set(1, 1, 1);
+      _roadDummy.updateMatrix();
+      reflInst.setMatrixAt(i, _roadDummy.matrix);
+    }
+    reflInst.instanceMatrix.needsUpdate = true;
+    reflInst.computeBoundingSphere();
+    this.scene.add(reflInst);
+    this.roadDetailMeshes.push(reflInst);
+
+    // 2. Crisp Junction Crosswalk Bars at core intersections (4 sides x 4 stripes per junction)
+    const cwTransforms: { x: number; z: number; rotY: number }[] = [];
+    for (const rx of [-120, -60, 0, 60, 120]) {
+      for (const rz of [-120, -60, 0, 60, 120]) {
+        for (const offset of [-4.2, -1.6, 1.6, 4.2]) {
+          cwTransforms.push({ x: rx + offset, z: rz - 8.6, rotY: 0 });
+          cwTransforms.push({ x: rx + offset, z: rz + 8.6, rotY: 0 });
+          cwTransforms.push({ x: rx - 8.6, z: rz + offset, rotY: Math.PI / 2 });
+          cwTransforms.push({ x: rx + 8.6, z: rz + offset, rotY: Math.PI / 2 });
+        }
+      }
+    }
+    const cwGeo = new THREE.PlaneGeometry(1.15, 2.5);
+    cwGeo.rotateX(-Math.PI / 2);
+    const cwMat = new THREE.MeshStandardMaterial({
+      color: 0xcbd5e1,
+      emissive: 0x334155,
+      emissiveIntensity: 0.16,
+      roughness: 0.85,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const cwInst = new THREE.InstancedMesh(cwGeo, cwMat, cwTransforms.length);
+    cwInst.userData.retroNoFade = true;
+    for (let i = 0; i < cwTransforms.length; i++) {
+      const t = cwTransforms[i];
+      _roadDummy.position.set(t.x, 0.052, t.z);
+      _roadDummy.rotation.set(0, t.rotY, 0);
+      _roadDummy.scale.set(1, 1, 1);
+      _roadDummy.updateMatrix();
+      cwInst.setMatrixAt(i, _roadDummy.matrix);
+    }
+    cwInst.instanceMatrix.needsUpdate = true;
+    cwInst.computeBoundingSphere();
+    this.scene.add(cwInst);
+    this.roadDetailMeshes.push(cwInst);
+
+    // 3. Flood-Zone Warning Bollards along the northern boundary of low-lying Old Rona / Dockside basins (z ≈ 22)
+    const bollardCoords: [number, number][] = [];
+    for (const rx of ROAD_COORDS) {
+      bollardCoords.push([rx - 7.8, 22], [rx + 7.8, 22], [rx - 7.8, 82], [rx + 7.8, 82]);
+    }
+    const bolGeo = new THREE.CylinderGeometry(0.16, 0.2, 1.05, 6);
+    const bolMat = new THREE.MeshStandardMaterial({
+      color: 0xeab308,
+      emissive: 0xa16207,
+      emissiveIntensity: 0.42,
+      roughness: 0.5,
+    });
+    const bolInst = new THREE.InstancedMesh(bolGeo, bolMat, bollardCoords.length);
+    bolInst.userData.retroNoFade = true;
+    for (let i = 0; i < bollardCoords.length; i++) {
+      _roadDummy.position.set(bollardCoords[i][0], 0.55, bollardCoords[i][1]);
+      _roadDummy.rotation.set(0, 0, 0);
+      _roadDummy.scale.set(1, 1, 1);
+      _roadDummy.updateMatrix();
+      bolInst.setMatrixAt(i, _roadDummy.matrix);
+    }
+    bolInst.instanceMatrix.needsUpdate = true;
+    bolInst.computeBoundingSphere();
+    this.scene.add(bolInst);
+    this.roadDetailMeshes.push(bolInst);
   }
 
   /* ==========================================================================
@@ -2193,11 +2422,12 @@ export class NagaraWorld {
     this.floodMesh = new THREE.Mesh(
       new THREE.PlaneGeometry(980, 980),
       new THREE.MeshStandardMaterial({
-        color: 0x0c4a6e,
+        color: 0x0a1c2e,
         transparent: true,
-        opacity: 0.72,
-        roughness: 0.14,
-        metalness: 0.48,
+        opacity: 0.68,
+        roughness: 0.18,
+        metalness: 0.42,
+        depthWrite: false,
       })
     );
     this.floodMesh.rotation.x = -Math.PI / 2;
@@ -2274,6 +2504,15 @@ export class NagaraWorld {
 
   public setJumpKey(code: string) {
     this.jumpKeyCode = code || 'Space';
+  }
+
+  public setDrivingSettings(next: Partial<DrivingAssistSettings>): DrivingAssistSettings {
+    this.drivingSettings = sanitizeDrivingSettings({ ...this.drivingSettings, ...next });
+    return { ...this.drivingSettings };
+  }
+
+  public getDrivingSettings(): DrivingAssistSettings {
+    return { ...this.drivingSettings };
   }
 
   public applyVehicleMods(mods: VehicleModConfig) {
@@ -2357,11 +2596,9 @@ export class NagaraWorld {
   }
 
   private getFloodDepthAt(x: number, z: number): number {
-    if (this.currentInterior !== 'EXTERIOR' || this.floodY <= 0.05) return 0;
-    // Lower-lying Old Rona & Dockside (z > 10) hold deeper surge; northern avenues hold shallower water during stages 3-4
-    const basinFactor = z > 10 ? 1.0 : this.floodStage >= 3 ? 0.62 : 0.25;
+    if (this.currentInterior !== 'EXTERIOR' || this.floodY <= 0.04) return 0;
     const terrainY = getInfiniteGroundHeightAt(x, z);
-    return Math.max(0, this.floodY * basinFactor - terrainY);
+    return computeFloodDepthAt(x, z, this.floodY, this.floodStage, terrainY);
   }
 
   private buildMissionBeacon() {
@@ -2497,13 +2734,348 @@ export class NagaraWorld {
   }
 
   public setHeat(level: number, charges?: string) {
-    const clamped = Math.max(0, Math.min(5, Math.round(level)));
+    const clamped = Math.max(0, Math.min(6, Math.round(level)));
     if (charges) this.lastCrimeCharges = charges;
     if (clamped > 0) this.evadeTimer = 0;
     if (clamped !== this.heat) {
       this.heat = clamped;
       this.callbacks.onHeatChange(clamped);
     }
+  }
+
+  public getWeaponInventory(): WeaponInventoryState {
+    const ammoCopy = {} as WeaponInventoryState['ammo'];
+    (Object.keys(this.weaponInventory.ammo) as WeaponId[]).forEach((k) => {
+      ammoCopy[k] = { ...this.weaponInventory.ammo[k] };
+    });
+    return {
+      ...this.weaponInventory,
+      unlocked: [...this.weaponInventory.unlocked],
+      ammo: ammoCopy,
+      hitMarkerActive: this.hitMarkerTimer > 0,
+    };
+  }
+
+  public selectWeapon(id: WeaponId): boolean {
+    if (!this.weaponInventory.unlocked.includes(id)) return false;
+    if (this.weaponInventory.activeId === id) return true;
+    this.weaponInventory.activeId = id;
+    this.reloadTimer = 0;
+    this.weaponInventory.reloading = false;
+    this.weaponInventory.reloadProgress = 0;
+    soundEngine.playTone(540, 0.06, 'square', 0.08);
+    this.callbacks.onToast(`Equipped ${WEAPON_BY_ID[id].name}`);
+    return true;
+  }
+
+  public unlockWeapon(id: WeaponId): boolean {
+    if (!this.weaponInventory.unlocked.includes(id)) {
+      this.weaponInventory.unlocked.push(id);
+    }
+    const def = WEAPON_BY_ID[id];
+    const slot = this.weaponInventory.ammo[id] ?? { mag: 0, reserve: 0 };
+    this.weaponInventory.ammo[id] = {
+      mag: def.magSize,
+      reserve: Math.max(slot.reserve, def.ammoPackCount),
+    };
+    this.weaponInventory.activeId = id;
+    soundEngine.playReload();
+    return true;
+  }
+
+  public addWeaponAmmo(id: WeaponId, amount: number) {
+    const def = WEAPON_BY_ID[id];
+    if (!def || def.category === 'melee') return;
+    const slot = this.weaponInventory.ammo[id] ?? { mag: def.magSize, reserve: 0 };
+    this.weaponInventory.ammo[id] = {
+      ...slot,
+      reserve: Math.min(def.maxReserve, slot.reserve + amount),
+    };
+    soundEngine.playReload();
+  }
+
+  public refillArmor(amount = 100) {
+    this.weaponInventory.armor = Math.min(
+      this.weaponInventory.maxArmor,
+      this.weaponInventory.armor + amount
+    );
+    soundEngine.playCashChime();
+  }
+
+  private startReload() {
+    const def = WEAPON_BY_ID[this.weaponInventory.activeId];
+    if (!def || def.category === 'melee' || this.reloadTimer > 0) return;
+    const slot = this.weaponInventory.ammo[def.id];
+    if (!slot || slot.mag >= def.magSize || slot.reserve <= 0) return;
+    this.reloadTimer = def.reloadSec;
+    this.weaponInventory.reloading = true;
+    this.weaponInventory.reloadProgress = 0;
+    soundEngine.playReload();
+    this.callbacks.onToast(`Reloading ${def.shortName}...`);
+  }
+
+  private spawnBulletTracer(start: THREE.Vector3, end: THREE.Vector3, colorHex: number) {
+    const dir = new THREE.Vector3().subVectors(end, start);
+    const len = Math.max(0.5, dir.length());
+    const geo = new THREE.BoxGeometry(0.08, 0.08, len);
+    const mat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.95 });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.userData.retroSkipMaterial = true;
+    mesh.position.copy(start).addScaledVector(dir, 0.5);
+    mesh.lookAt(end);
+    this.scene.add(mesh);
+    this.bulletTracers.push({ mesh, life: 0.085, maxLife: 0.085 });
+  }
+
+  private spawnSmokePuff(x: number, y: number, z: number, isFire: boolean, scale = 1.0) {
+    if (this.smokePuffs.length > 48) return;
+    const geo = new THREE.BoxGeometry(0.42 * scale, 0.42 * scale, 0.42 * scale);
+    const mat = new THREE.MeshBasicMaterial({
+      color: isFire ? (Math.random() > 0.45 ? 0xf97316 : 0xfacc15) : 0x334155,
+      transparent: true,
+      opacity: isFire ? 0.9 : 0.62,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.userData.retroSkipMaterial = true;
+    mesh.position.set(x + (Math.random() - 0.5) * 0.6, y, z + (Math.random() - 0.5) * 0.6);
+    this.scene.add(mesh);
+    this.smokePuffs.push({
+      mesh,
+      vx: (Math.random() - 0.5) * 0.9,
+      vy: (isFire ? 2.4 : 1.5) + Math.random() * 1.1,
+      vz: (Math.random() - 0.5) * 0.9,
+      life: isFire ? 0.42 : 0.85,
+      maxLife: isFire ? 0.42 : 0.85,
+    });
+  }
+
+  private updateWeaponAndSmokeFx(dt: number) {
+    if (this.fireCooldown > 0) this.fireCooldown = Math.max(0, this.fireCooldown - dt);
+    if (this.hitMarkerTimer > 0) this.hitMarkerTimer = Math.max(0, this.hitMarkerTimer - dt);
+
+    if (this.muzzleFlashTimer > 0 && this.muzzleFlashLight) {
+      this.muzzleFlashTimer = Math.max(0, this.muzzleFlashTimer - dt);
+      this.muzzleFlashLight.intensity = this.muzzleFlashTimer > 0 ? 18 * (this.muzzleFlashTimer / 0.07) : 0;
+    }
+
+    if (this.reloadTimer > 0) {
+      const def = WEAPON_BY_ID[this.weaponInventory.activeId];
+      this.reloadTimer = Math.max(0, this.reloadTimer - dt);
+      if (def && def.reloadSec > 0) {
+        this.weaponInventory.reloadProgress = Math.min(1, 1 - this.reloadTimer / def.reloadSec);
+      }
+      if (this.reloadTimer === 0) {
+        if (def && def.category !== 'melee') {
+          const slot = this.weaponInventory.ammo[def.id];
+          if (slot) {
+            const needed = Math.min(def.magSize - slot.mag, slot.reserve);
+            slot.mag += needed;
+            slot.reserve -= needed;
+          }
+        }
+        this.weaponInventory.reloading = false;
+        this.weaponInventory.reloadProgress = 0;
+      }
+    }
+
+    for (let i = this.bulletTracers.length - 1; i >= 0; i--) {
+      const t = this.bulletTracers[i];
+      t.life -= dt;
+      if (t.life <= 0) {
+        this.scene.remove(t.mesh);
+        t.mesh.geometry.dispose();
+        (t.mesh.material as THREE.Material).dispose();
+        this.bulletTracers.splice(i, 1);
+      } else {
+        (t.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, t.life / t.maxLife);
+      }
+    }
+
+    for (let i = this.smokePuffs.length - 1; i >= 0; i--) {
+      const s = this.smokePuffs[i];
+      s.life -= dt;
+      if (s.life <= 0) {
+        this.scene.remove(s.mesh);
+        s.mesh.geometry.dispose();
+        (s.mesh.material as THREE.Material).dispose();
+        this.smokePuffs.splice(i, 1);
+      } else {
+        s.mesh.position.x += s.vx * dt;
+        s.mesh.position.y += s.vy * dt;
+        s.mesh.position.z += s.vz * dt;
+        const p = 1 - s.life / s.maxLife;
+        s.mesh.scale.setScalar(1 + p * 1.4);
+        (s.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, (1 - p) * 0.72);
+      }
+    }
+  }
+
+  private performFirearmShot() {
+    const def = WEAPON_BY_ID[this.weaponInventory.activeId];
+    if (!def || def.category === 'melee') return;
+    if (this.fireCooldown > 0 || this.reloadTimer > 0) return;
+
+    const slot = this.weaponInventory.ammo[def.id];
+    if (!slot || slot.mag <= 0) {
+      if (slot && slot.reserve > 0) {
+        this.startReload();
+      } else {
+        soundEngine.playTone(220, 0.05, 'square', 0.08);
+        this.callbacks.onToast(`${def.shortName} out of ammo — click your Weapon badge to restock.`);
+      }
+      return;
+    }
+
+    soundEngine.init();
+    slot.mag -= 1;
+    this.fireCooldown = def.fireCooldownSec;
+
+    // 16-direction retro quantized aiming for crisp arcade readability
+    const { snappedYaw: aimYaw } = quantizeAimDirection16(this.playerYaw);
+    this.playerYaw = aimYaw;
+    const baseFx = Math.sin(aimYaw);
+    const baseFz = Math.cos(aimYaw);
+
+    const muzzlePos = new THREE.Vector3(
+      this.playerPos.x + baseFx * 0.72,
+      this.playerPos.y + 1.38,
+      this.playerPos.z + baseFz * 0.72
+    );
+
+    if (this.muzzleFlashLight) {
+      this.muzzleFlashLight.position.copy(muzzlePos);
+      this.muzzleFlashLight.intensity = 18;
+      this.muzzleFlashTimer = 0.07;
+    }
+    this.camShake = Math.max(this.camShake, def.recoilKick);
+    soundEngine.playGunshot(def.soundFreqHz, def.pellets);
+    this.spawnNoiseRing(this.playerPos.x, this.playerPos.y, this.playerPos.z, 14, 0xf59e0b, 0.55);
+
+    let hitAny = false;
+    for (let pellet = 0; pellet < def.pellets; pellet++) {
+      const spreadOffset = (Math.random() - 0.5) * 2 * def.spreadRad;
+      const shotYaw = aimYaw + spreadOffset;
+      const fx = Math.sin(shotYaw);
+      const fz = Math.cos(shotYaw);
+
+      let hitDist = def.range;
+      let hitPed: Pedestrian | null = null;
+
+      // Step along ray to stop at buildings
+      for (let step = 1.2; step <= def.range; step += 1.2) {
+        const sx = muzzlePos.x + fx * step;
+        const sz = muzzlePos.z + fz * step;
+        if (this.hitsBuilding(sx, sz, 0.18)) {
+          hitDist = step;
+          break;
+        }
+      }
+
+      if (this.currentInterior === 'EXTERIOR') {
+        for (const p of this.pedestrians) {
+          if (p.state === 'ko') continue;
+          const dx = p.x - muzzlePos.x;
+          const dz = p.z - muzzlePos.z;
+          const proj = dx * fx + dz * fz;
+          if (proj <= 0.4 || proj >= hitDist) continue;
+          const perp = Math.abs(dx * fz - dz * fx);
+          if (perp < 0.78) {
+            hitDist = proj;
+            hitPed = p;
+          }
+        }
+      }
+
+      const endPos = new THREE.Vector3(
+        muzzlePos.x + fx * hitDist,
+        muzzlePos.y - 0.04,
+        muzzlePos.z + fz * hitDist
+      );
+      this.spawnBulletTracer(muzzlePos, endPos, def.tracerColorHex);
+
+      if (hitPed) {
+        hitAny = true;
+        hitPed.hp -= def.damage;
+        hitPed.actionState = 'hit';
+        hitPed.actionTimer = 0.35;
+        if (hitPed.hp <= 0) {
+          hitPed.state = 'ko';
+          hitPed.actionState = 'ko';
+          hitPed.stateTimer = 30;
+          hitPed.vx = 0;
+          hitPed.vz = 0;
+          if (this.rowdyAmbushIds.has(hitPed.id)) {
+            this.rowdyAmbushIds.delete(hitPed.id);
+            if (this.rowdyAmbushIds.size === 0) {
+              this.callbacks.onRowdyAmbushCleared?.();
+            }
+          } else {
+            if (!hitPed.robbed && hitPed.cash > 0) {
+              hitPed.robbed = true;
+              const loot = hitPed.cash;
+              hitPed.cash = 0;
+              soundEngine.playCashChime();
+              this.callbacks.onCashDelta?.(loot, `Recovered ₹${loot.toLocaleString('en-IN')}`);
+            }
+            this.reportCrime(3, 'Armed Street Shootout', hitPed.x, hitPed.z, true);
+          }
+        } else {
+          hitPed.state = hitPed.personality === 'brave' ? 'fight' : 'flee';
+          hitPed.stateTimer = 14;
+        }
+      }
+    }
+
+    if (hitAny) {
+      this.hitMarkerTimer = 0.18;
+      soundEngine.playPunchHit(true);
+    }
+
+    // Loud gunfire alerts nearby citizens and STF patrols
+    if (this.currentInterior === 'EXTERIOR') {
+      this.reportCrime(2, 'Discharge of Firearm in RONA', this.playerPos.x, this.playerPos.z);
+    }
+
+    // Auto-reload when magazine empties and reserve ammo exists
+    if (slot.mag === 0 && slot.reserve > 0) {
+      this.startReload();
+    }
+  }
+
+  private triggerVehicleExplosion(v: DrivableVehicle) {
+    soundEngine.playExplosion();
+    this.camShake = 0.72;
+    for (let i = 0; i < 16; i++) {
+      this.spawnSmokePuff(v.x, 1.1 + Math.random() * 1.4, v.z, i < 10, 1.8);
+    }
+    if (this.muzzleFlashLight) {
+      this.muzzleFlashLight.position.set(v.x, 2.2, v.z);
+      this.muzzleFlashLight.intensity = 34;
+      this.muzzleFlashTimer = 0.28;
+    }
+
+    // Chain-reaction knockback/flee to nearby NPCs and vehicles
+    for (const p of this.pedestrians) {
+      const d = Math.hypot(p.x - v.x, p.z - v.z);
+      if (d < 12) {
+        p.state = 'flee';
+        p.stateTimer = 14;
+      }
+    }
+
+    // Safely eject Raka out of the burning wreckage with damage
+    if (this.activeVehicle === v) {
+      const ex = v.x - Math.cos(v.yaw) * 3.1;
+      const ez = v.z + Math.sin(v.yaw) * 3.1;
+      this.detachPlayerFromVehicle(new THREE.Vector3(ex, getInfiniteGroundHeightAt(ex, ez), ez));
+      this.activeVehicle = null;
+      soundEngine.updateVehicleAudio(0, false, v.type, 0, 0);
+      soundEngine.setRadioInVehicle(false);
+    }
+    this.vehicleHealth = 100;
+    this.damagePlayer(28, 'Vehicle Explosion');
+    this.reportCrime(3, 'Vehicle Explosion & Public Endangerment', v.x, v.z, true);
+    this.callbacks.onToast(`${v.label} exploded! Ejected clear of the wreck.`);
   }
 
   public setPaused(p: boolean) {
@@ -2579,7 +3151,7 @@ export class NagaraWorld {
 
     if (witnessed) {
       this.lastCrimeCharges = charge;
-      const targetHeat = Math.min(5, Math.max(this.heat + (severity >= 2 ? 1 : 0), severity));
+      const targetHeat = Math.min(6, Math.max(this.heat + (severity >= 2 ? 1 : 0), severity));
       this.evadeTimer = 0;
       if (targetHeat > this.heat) {
         this.setHeat(targetHeat, charge);
@@ -2589,6 +3161,10 @@ export class NagaraWorld {
 
   private performMeleeAttack() {
     if (this.activeVehicle || this.pendingEnterVehicle || this.arrestState || this.paused) return;
+    if (this.weaponInventory.activeId !== 'fists') {
+      this.performFirearmShot();
+      return;
+    }
     if (this.combatTimer > 0.08) return;
     if (this.playerStamina < 10) return;
 
@@ -2765,7 +3341,12 @@ export class NagaraWorld {
   private damagePlayer(amount: number, attackerLabel: string) {
     if (this.invulnTimer > 0 || this.arrestState) return;
     const blocked = this.isBlocking;
-    const finalDmg = blocked ? Math.round(amount * 0.25) : amount;
+    let finalDmg = blocked ? Math.round(amount * 0.25) : amount;
+    if (this.weaponInventory.armor > 0 && finalDmg > 0) {
+      const absorbed = Math.min(this.weaponInventory.armor, Math.round(finalDmg * 0.65));
+      this.weaponInventory.armor = Math.max(0, this.weaponInventory.armor - absorbed);
+      finalDmg = Math.max(1, finalDmg - absorbed);
+    }
     this.playerHealth = Math.max(0, this.playerHealth - finalDmg);
     this.lastDamageTime = this.elapsedTotal;
 
@@ -2870,6 +3451,13 @@ export class NagaraWorld {
     } else if (e.code === 'KeyQ' || e.code === 'AltLeft') {
       e.preventDefault();
       this.performDodge();
+    } else if (e.code === 'KeyR' && !this.activeVehicle) {
+      this.startReload();
+    } else if (e.code.startsWith('Digit') && !this.activeVehicle) {
+      const idx = Number(e.code.replace('Digit', '')) - 1;
+      if (idx >= 0 && idx < WEAPON_CATALOG.length) {
+        this.selectWeapon(WEAPON_CATALOG[idx].id);
+      }
     } else if (e.code === 'KeyB' && this.activeVehicle) {
       soundEngine.playHorn(this.activeVehicle.type);
     }
@@ -2926,6 +3514,10 @@ export class NagaraWorld {
 
   private onWheel = (e: WheelEvent) => {
     if (e.target !== this.renderer.domElement) return;
+    if (this.retroPipeline?.isUsingOrthoCamera()) {
+      this.retroPipeline.adjustZoom(e.deltaY * 0.008);
+      return;
+    }
     this.camDist = Math.max(3.2, Math.min(12.5, this.camDist + e.deltaY * 0.004));
   };
 
@@ -2940,7 +3532,37 @@ export class NagaraWorld {
       this.isSoftwareGl ? Math.max(256, Math.floor(w / 2)) : w,
       this.isSoftwareGl ? Math.max(256, Math.floor(h / 2)) : h
     );
+    this.retroPipeline?.resize(w, h);
   };
+
+  public setRetroConfig(patch: Partial<RetroPixelConfig>): RetroPixelConfig {
+    const updated = this.retroPipeline.setConfig(patch, this.scene, this.sunLight, this.floodMesh);
+    if (patch.atmosphereOverride === 'day') {
+      this.targetDayBlend = 1.0;
+    } else if (patch.atmosphereOverride === 'sunset') {
+      this.targetDayBlend = 0.45;
+    } else if (patch.atmosphereOverride === 'night') {
+      this.targetDayBlend = 0.0;
+    }
+    this.retroVegetation?.setEnabled(
+      this.retroPipeline.isEnabled() && updated.vegetationSpriteMode && this.currentInterior === 'EXTERIOR'
+    );
+    saveRetroConfig(updated);
+    return updated;
+  }
+
+  public getRetroConfig(): RetroPixelConfig {
+    return this.retroPipeline.getConfig();
+  }
+
+  public getRetroStatus(): RetroPipelineStatus & { fps: number; frameTimeMs: number; gpuRenderer: string } {
+    return {
+      ...this.retroPipeline.getStatus(),
+      fps: Math.round(this.measuredFps),
+      frameTimeMs: Number(this.lastFrameTimeMs.toFixed(1)),
+      gpuRenderer: this.gpuRenderer,
+    };
+  }
 
   private bindEvents() {
     window.addEventListener('keydown', this.onKeyDown);
@@ -3467,6 +4089,7 @@ export class NagaraWorld {
         this.updatePumpHouseStealth(dt);
       }
       this.updateNoiseRings(dt);
+      this.updateWeaponAndSmokeFx(dt);
       this.updateProximityPrompts();
       this.updateGameplayCamera(dt);
     } else {
@@ -3481,10 +4104,117 @@ export class NagaraWorld {
         actionState: 'phone',
         actionProgress: 0,
       });
+      if (this.retroPipeline.isEnabled()) {
+        this.retroPipeline.updateOrthoCamera(
+          this.playerPos.x,
+          this.playerPos.y + 1.25,
+          this.playerPos.z,
+          dt,
+          this.currentInterior !== 'EXTERIOR',
+          Boolean(this.activeVehicle),
+          0
+        );
+      }
     }
 
-    // Render: direct render on software WebGL or LOW profile; UnrealBloom composer on MEDIUM/HIGH GPU
-    if (this.isSoftwareGl || !this.bloomEnabled) {
+    // Update Nighttime Protagonist Visibility Light & Vehicle Headlight Rig (zero per-frame allocations)
+    const retroCfg = this.retroPipeline.getConfig();
+    if (this.activeVehicle) {
+      _activePlayerPos.set(this.activeVehicle.x, this.playerPos.y, this.activeVehicle.z);
+    } else {
+      _activePlayerPos.copy(this.playerPos);
+    }
+    const nightAmt =
+      retroCfg.atmosphereOverride === 'night'
+        ? 1.0
+        : retroCfg.atmosphereOverride === 'day'
+          ? 0.0
+          : retroCfg.atmosphereOverride === 'sunset'
+            ? 0.45
+            : Math.max(0, 1 - this.dayBlend);
+
+    if (this.playerNightLight) {
+      this.playerNightLight.position.set(_activePlayerPos.x, _activePlayerPos.y + 3.0, _activePlayerPos.z);
+      this.playerNightLight.distance = Math.max(8, retroCfg.nightGlowRadius);
+      this.playerNightLight.intensity =
+        this.currentInterior === 'EXTERIOR'
+          ? nightAmt * retroCfg.nightGlowIntensity * (this.activeVehicle ? 11.5 : 13.5)
+          : 5.5;
+    }
+
+    // Active Vehicle Headlights: warm forward beam illuminating road edges, turns & curbs at night/dusk/storm
+    const headlightFactor =
+      this.activeVehicle && this.currentInterior === 'EXTERIOR'
+        ? Math.max(nightAmt, this.rainEnabled ? 0.42 : 0)
+        : 0;
+    if (headlightFactor > 0.08 && this.activeVehicle) {
+      const v = this.activeVehicle;
+      const fx = Math.sin(v.yaw);
+      const fz = Math.cos(v.yaw);
+      const frontOff = v.type === 'moto' ? 1.15 : v.type === 'truck' || v.type === 'rig' ? 2.45 : 1.95;
+      const hx = v.x + fx * frontOff;
+      const hz = v.z + fz * frontOff;
+      this.vehicleHeadlight.position.set(hx, 1.25, hz);
+      this.vehicleHeadlight.target.position.set(hx + fx * 19, 0.05, hz + fz * 19);
+      this.vehicleHeadlight.target.updateMatrixWorld();
+      this.vehicleHeadlight.intensity = headlightFactor * (this.engineStalled ? 14 : 38);
+
+      this.headlightBeamMesh.visible = true;
+      this.headlightBeamMesh.position.set(hx, 0.09, hz);
+      this.headlightBeamMesh.rotation.y = v.yaw;
+      const bMat = this.headlightBeamMesh.material as THREE.MeshBasicMaterial;
+      bMat.opacity = headlightFactor * (this.engineStalled ? 0.16 : 0.48);
+    } else {
+      this.vehicleHeadlight.intensity = 0;
+      this.headlightBeamMesh.visible = false;
+    }
+
+    // Render: Non-destructive 2.5D Retro Pixel World Pipeline when enabled; otherwise original 3D renderer/composer
+    const retroActive = this.retroPipeline.isEnabled() && !this.cutsceneShot;
+    if (this.retroVegetation) {
+      const showVeg = retroActive && retroCfg.vegetationSpriteMode && this.currentInterior === 'EXTERIOR';
+      this.retroVegetation.setEnabled(showVeg);
+      if (showVeg) {
+        const activeCam = this.retroPipeline.getActiveRenderCamera(this.camera);
+        this.retroVegetation.update(
+          activeCam,
+          0.35 + this.dayBlend * 0.65,
+          retroCfg.shadowTintColor,
+          this.elapsedTotal,
+          this.rainEnabled ? 1.85 : 1.0,
+          retroCfg.vegetationDensity
+        );
+      }
+    }
+
+    if (retroActive) {
+      this.retroPipeline.render({
+        scene: this.scene,
+        perspectiveCamera: this.camera,
+        dt,
+        elapsedSec: this.elapsedTotal,
+        dayBlend: this.dayBlend,
+        rainEnabled: this.rainEnabled,
+        floodStage: this.floodStage,
+        floodY: this.floodY,
+        vehiclePos: this.activeVehicle ? { x: this.activeVehicle.x, z: this.activeVehicle.z } : null,
+        vehicleSpeedMs: this.activeVehicle ? Math.hypot(this.activeVehicle.vx, this.activeVehicle.vz) : 0,
+        playerPos: _activePlayerPos,
+        inInterior: this.currentInterior !== 'EXTERIOR',
+        playerRoot: this.playerRoot,
+        sunLight: this.sunLight,
+        hemiLight: this.hemiLight,
+        floodMesh: this.floodMesh,
+        skipOutlineObjects: [
+          this.skyDome,
+          this.rainPoints,
+          this.daytimeClouds?.group,
+          this.beaconGroup,
+          this.floodMesh,
+          this.headlightBeamMesh,
+        ],
+      });
+    } else if (this.isSoftwareGl || !this.bloomEnabled) {
       this.renderer.render(this.scene, this.camera);
     } else {
       this.composer.render();
@@ -3536,8 +4266,9 @@ export class NagaraWorld {
       (this.rightMouseDown || Boolean(this.keys['KeyK'])) &&
       this.playerStamina > 5;
 
-    _camForward.set(-Math.sin(this.camYaw), 0, -Math.cos(this.camYaw)).normalize();
-    _camRight.set(Math.cos(this.camYaw), 0, -Math.sin(this.camYaw)).normalize();
+    const moveYaw = this.retroPipeline?.isUsingOrthoCamera() ? this.retroPipeline.getYawRadians() : this.camYaw;
+    _camForward.set(-Math.sin(moveYaw), 0, -Math.cos(moveYaw)).normalize();
+    _camRight.set(Math.cos(moveYaw), 0, -Math.sin(moveYaw)).normalize();
     _moveDir.set(0, 0, 0);
 
     if (this.keys['KeyW'] || this.keys['ArrowUp']) _moveDir.add(_camForward);
@@ -3742,92 +4473,119 @@ export class NagaraWorld {
     let forwardSpeed = v.vx * fwdX + v.vz * fwdZ;
     let lateralSpeed = v.vx * rightX + v.vz * rightZ;
 
-    // 5-Stage Flood Vehicle Physics: per-vehicle wading tolerance + Mod Garage suspension lift
+    // Progressive 3-Tier Flood Vehicle Physics (Shallow / Moderate / Deep) + Suspension Lift
     const floodDepth = this.getFloodDepthAt(v.x, v.z);
-    const suspensionLift = this.vehicleMods.suspensionLevel * 0.16;
-    const stallThreshold =
-      v.type === 'rig'
-        ? 1.65
-        : v.type === 'truck'
-          ? 0.98 + suspensionLift
-          : v.type === 'sport'
-            ? 0.48 + suspensionLift
-            : v.type === 'moto'
-              ? 0.46 + suspensionLift
-              : 0.68 + suspensionLift;
+    const floodPhys = evaluateVehicleFloodPhysics(
+      floodDepth,
+      v.type,
+      this.vehicleMods.suspensionLevel,
+      this.rainEnabled
+    );
 
     const wasStalled = this.engineStalled;
-    if (floodDepth > stallThreshold) {
+    if (floodPhys.stalled) {
       this.engineStalled = true;
       if (!wasStalled) {
         soundEngine.playEngineStall();
         this.callbacks.onToast(
-          `${v.label} engine stalled in ${floodDepth.toFixed(1)}m floodwater! Summon the Flood-Rig or lift suspension in Mod Garage.`
+          `${v.label} stalled in deep ${floodDepth.toFixed(1)}m floodwater! Use higher roads, Mod Garage lift, or the Flood-Rig.`
         );
       }
-    } else if (this.engineStalled && floodDepth < stallThreshold * 0.72) {
+    } else if (this.engineStalled && floodDepth < floodPhys.stallThreshold * 0.78) {
       this.engineStalled = false;
       soundEngine.playEngineIgnition(v.type);
     }
 
-    const floodDrag =
-      v.type === 'rig'
-        ? 1.0
-        : floodDepth > 0.15
-          ? Math.max(0.28, 1 - (floodDepth / Math.max(0.4, stallThreshold)) * 0.62)
-          : 1.0;
-
     const engineTuneBoost = 1 + this.vehicleMods.engineLevel * 0.11;
-    const damageMult = this.vehicleHealth < 25 ? 0.65 : 1.0;
-    const effAccel = v.accel * engineTuneBoost * floodDrag * damageMult;
-    const effMaxSpd = v.maxSpeed * engineTuneBoost * floodDrag * damageMult;
+    const damageMult = this.vehicleHealth < 25 ? 0.68 : 1.0;
+    const effAccel = v.accel * engineTuneBoost * floodPhys.accelMultiplier * damageMult;
+    const effMaxSpd = v.maxSpeed * engineTuneBoost * floodPhys.speedMultiplier * damageMult;
 
     let accelEffect = 0;
     if (this.engineStalled) {
-      forwardSpeed *= Math.max(0, 1 - 2.4 * dt);
+      forwardSpeed *= Math.max(0, 1 - 2.6 * dt);
     } else if (throttle > 0) {
-      forwardSpeed += effAccel * dt;
-      accelEffect = 1;
-    } else if (throttle < 0) {
-      if (forwardSpeed > 1) {
-        forwardSpeed = Math.max(0, forwardSpeed - v.brakeForce * dt);
-        accelEffect = -1.45;
+      if (forwardSpeed < -0.8) {
+        // Crisp transition from reverse back into forward drive
+        forwardSpeed = Math.min(0, forwardSpeed + v.brakeForce * 1.15 * dt);
+        accelEffect = 0.8;
       } else {
-        forwardSpeed -= effAccel * 0.52 * dt;
+        // Gentle torque curve: punchy launch, smooth taper approaching top speed
+        const speedFrac = Math.min(1, Math.max(0, forwardSpeed) / Math.max(1, effMaxSpd));
+        const torqueScale = 1.0 - speedFrac * 0.32;
+        forwardSpeed += effAccel * torqueScale * dt;
+        accelEffect = 1;
+      }
+    } else if (throttle < 0) {
+      if (forwardSpeed > 0.8) {
+        // Smooth, strong braking with slight wet-water braking fade
+        const wetBrakeScale = floodPhys.tier === 'deep' ? 0.78 : floodPhys.tier === 'moderate' ? 0.88 : 1.0;
+        forwardSpeed = Math.max(0, forwardSpeed - v.brakeForce * wetBrakeScale * dt);
+        accelEffect = -1.35;
+      } else {
+        forwardSpeed -= effAccel * 0.56 * dt;
         accelEffect = -0.5;
       }
     } else {
-      forwardSpeed *= Math.max(0, 1 - 1.55 * dt);
+      // Natural coasting drag (higher in moderate/deep water)
+      const coastDrag =
+        floodPhys.tier === 'deep' ? 3.2 : floodPhys.tier === 'moderate' ? 2.15 : 1.35;
+      forwardSpeed *= Math.max(0, 1 - coastDrag * dt);
+      if (Math.abs(forwardSpeed) < 0.08) forwardSpeed = 0;
     }
 
     if (handbrake) {
-      forwardSpeed *= Math.max(0, 1 - 2.7 * dt);
-      accelEffect = -1.15;
+      forwardSpeed *= Math.max(0, 1 - 2.65 * dt);
+      accelEffect = -1.1;
     }
 
-    forwardSpeed = Math.max(-effMaxSpd * 0.35, Math.min(effMaxSpd, forwardSpeed));
+    forwardSpeed = Math.max(-effMaxSpd * 0.36, Math.min(effMaxSpd, forwardSpeed));
 
-    const speedNorm = Math.min(1, Math.abs(forwardSpeed) / 13);
-    const highSpeedDamp = 1 - Math.min(0.45, Math.abs(forwardSpeed) / 68);
-    const turnDir = forwardSpeed >= -0.2 ? 1 : -1;
-    const driftTurnBoost = handbrake ? 1.4 : 1.0;
-
-    const targetSteer = steerInput * (v.type === 'moto' ? 0.42 : 0.48);
-    v.steerAngle += (targetSteer - v.steerAngle) * Math.min(1, dt * 11);
-
-    if (Math.abs(forwardSpeed) > 0.35) {
-      v.yaw += steerInput * v.turnRate * speedNorm * highSpeedDamp * driftTurnBoost * turnDir * dt;
-    }
-
-    // Terrain-dependent tire grip: dry asphalt vs wet rain vs rural dirt road vs floodwater
-    const onRuralDirt = v.z >= 205 && v.x <= -55;
-    const dirtPenalty = onRuralDirt ? (v.type === 'rig' || v.type === 'truck' ? 0.04 : 0.16) : 0;
-    const wetGripPenalty = floodDepth > 0.2 ? 0.22 : this.rainEnabled ? 0.06 : 0;
-    const grip = Math.max(
-      0.24,
-      (handbrake ? 0.32 : v.type === 'sport' ? 0.94 : 0.9) - wetGripPenalty - dirtPenalty
+    // Smooth steering input ramp + speed-sensitive steering curve (zero jerky snap turns)
+    this.steerInputSmoothed = computeSmoothedSteerInput(
+      this.steerInputSmoothed,
+      steerInput,
+      dt,
+      this.drivingSettings.drivingSensitivity
     );
-    lateralSpeed *= Math.pow(1 - grip, dt * 6);
+    const steerGain = computeSpeedSensitiveSteerGain(
+      Math.abs(forwardSpeed),
+      v.type,
+      this.drivingSettings.drivingSensitivity
+    );
+    const turnDir = forwardSpeed >= -0.15 ? 1 : -1;
+    const driftTurnBoost = handbrake ? 1.32 : 1.0;
+
+    const targetSteer = this.steerInputSmoothed * (v.type === 'moto' ? 0.42 : 0.48);
+    v.steerAngle += (targetSteer - v.steerAngle) * Math.min(1, dt * 12);
+
+    if (Math.abs(forwardSpeed) > 0.25) {
+      v.yaw +=
+        this.steerInputSmoothed *
+        v.turnRate *
+        steerGain *
+        floodPhys.turnDamp *
+        driftTurnBoost *
+        turnDir *
+        dt;
+      // Optional gentle road-alignment assist (only nudges subtly when coasting/driving straight on avenues)
+      v.yaw += computeGentleRoadAssistYawDelta(
+        v.x,
+        v.z,
+        v.yaw,
+        forwardSpeed,
+        steerInput,
+        this.drivingSettings.steeringAssist,
+        dt
+      );
+    }
+
+    // Terrain & flood-tier dependent lateral grip (wet traction drift without spinning out uncontrollably)
+    const onRuralDirt = v.z >= 205 && v.x <= -55;
+    const dirtPenalty = onRuralDirt ? (v.type === 'rig' || v.type === 'truck' ? 0.04 : 0.14) : 0;
+    const baseGrip = handbrake ? 0.34 : v.type === 'sport' ? 0.94 : v.type === 'moto' ? 0.93 : 0.9;
+    const grip = Math.max(0.28, baseGrip - floodPhys.gripPenalty - dirtPenalty);
+    lateralSpeed *= Math.pow(1 - grip, dt * 6.2);
 
     const newFwdX = Math.sin(v.yaw);
     const newFwdZ = Math.cos(v.yaw);
@@ -3843,22 +4601,51 @@ export class NagaraWorld {
     const speedMag = Math.hypot(v.vx, v.vz);
     const armorFactor = Math.max(0.45, 1 - this.vehicleMods.armorLevel * 0.18);
 
-    // 1. Building collision with realistic jolt, vehicle damage & metallic crash audio
-    if (this.hitsBuilding(nx, nz, v.radius)) {
-      const impact = Math.min(1, speedMag / 26);
-      if (impact > 0.14) {
-        soundEngine.playCollision(impact, true);
-        this.camShake = Math.max(this.camShake, impact * 0.35);
-        const dmg = Math.round(impact * 16 * armorFactor);
+    // Vehicle damage states: smoke below 45%, fire below 20%, detonation at 0%
+    if (this.vehicleHealth < 45) {
+      this.smokeSpawnAccum += dt;
+      const interval = this.vehicleHealth < 20 ? 0.08 : 0.18;
+      if (this.smokeSpawnAccum >= interval) {
+        this.smokeSpawnAccum = 0;
+        const hoodX = v.x + Math.sin(v.yaw) * 1.3;
+        const hoodZ = v.z + Math.cos(v.yaw) * 1.3;
+        this.spawnSmokePuff(hoodX, 1.05, hoodZ, this.vehicleHealth < 20, this.vehicleHealth < 20 ? 1.15 : 0.9);
+      }
+    }
+
+    // 1. Forgiving Building Collision with Axis-Sliding Glance Response (prevents harsh pinball bounce/wedging)
+    const hitBoth = this.hitsBuilding(nx, nz, v.radius);
+    if (hitBoth) {
+      const canSlideX = !this.hitsBuilding(nx, v.z, v.radius);
+      const canSlideZ = !this.hitsBuilding(v.x, nz, v.radius);
+      const impact = Math.min(1, speedMag / 28);
+      if (impact > 0.18) {
+        soundEngine.playCollision(impact * 0.85, true);
+        this.camShake = Math.max(this.camShake, impact * 0.28);
+        const dmg = Math.round(impact * 12 * armorFactor);
         if (dmg > 0) {
-          this.vehicleHealth = Math.max(10, this.vehicleHealth - dmg);
+          this.vehicleHealth = Math.max(0, this.vehicleHealth - dmg);
           this.callbacks.onVehicleDamage?.(dmg);
+          if (this.vehicleHealth <= 0) {
+            this.triggerVehicleExplosion(v);
+            return;
+          }
         }
       }
-      v.vx *= -0.32;
-      v.vz *= -0.32;
-      v.bounceVel += 1.2 + impact * 1.4;
-      v.pitch -= 0.08 * impact;
+      if (canSlideX && !canSlideZ) {
+        v.x = nx;
+        v.vx *= 0.72;
+        v.vz *= -0.14;
+      } else if (canSlideZ && !canSlideX) {
+        v.z = nz;
+        v.vz *= 0.72;
+        v.vx *= -0.14;
+      } else {
+        v.vx *= -0.18;
+        v.vz *= -0.18;
+      }
+      v.bounceVel += 0.65 + impact * 0.85;
+      v.pitch -= 0.05 * impact;
     } else {
       v.x = nx;
       v.z = nz;
@@ -4034,19 +4821,24 @@ export class NagaraWorld {
       });
     }
 
-    // Wheel water-spray plume when driving through floodwater
+    // Speed-proportional temporary tire splash particles (restrained & grounded, zero permanent spray clouds)
     if (this.waterSprayPoints) {
-      const spraying = floodDepth > 0.16 && Math.abs(forwardSpeed) > 3.5;
+      const spraying = floodPhys.splashIntensity > 0.1 && Math.abs(forwardSpeed) > 2.8;
       this.waterSprayPoints.visible = spraying;
       if (spraying) {
+        const sMat = this.waterSprayPoints.material as THREE.PointsMaterial;
+        const speedNormSpray = Math.min(1, Math.abs(forwardSpeed) / 18);
+        sMat.opacity = Math.min(0.62, 0.22 + floodPhys.splashIntensity * speedNormSpray * 0.4);
+        sMat.size = 0.18 + floodPhys.splashIntensity * 0.12;
         const attr = this.waterSprayPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
         const arr = attr.array as Float32Array;
+        const plumeHeight = Math.min(1.05, (0.25 + floodPhys.splashIntensity * 0.55) * speedNormSpray);
         for (let i = 0; i < arr.length; i += 3) {
-          const side = (i % 2 === 0 ? 1 : -1) * (v.type === 'moto' ? 0.35 : 0.95);
-          const back = -1.2 - Math.random() * 2.2;
-          arr[i] = v.x + newFwdX * back + newRightX * side + (Math.random() - 0.5) * 0.5;
-          arr[i + 1] = floodDepth + 0.15 + Math.random() * Math.min(1.4, Math.abs(forwardSpeed) * 0.08);
-          arr[i + 2] = v.z + newFwdZ * back + newRightZ * side + (Math.random() - 0.5) * 0.5;
+          const side = (i % 2 === 0 ? 1 : -1) * (v.type === 'moto' ? 0.35 : 0.92);
+          const back = -1.0 - Math.random() * (1.2 + speedNormSpray * 1.4);
+          arr[i] = v.x + newFwdX * back + newRightX * side + (Math.random() - 0.5) * 0.42;
+          arr[i + 1] = Math.max(0.12, floodDepth) + Math.random() * plumeHeight;
+          arr[i + 2] = v.z + newFwdZ * back + newRightZ * side + (Math.random() - 0.5) * 0.42;
         }
         attr.needsUpdate = true;
       }
@@ -4439,20 +5231,20 @@ export class NagaraWorld {
       if (engaged) {
         let targetX = this.policeLastKnownPos.x;
         let targetZ = this.policeLastKnownPos.y;
-        let chaseSpd = Math.min(34, 15 + this.heat * 3.8);
+        let chaseSpd = Math.min(39, 15 + this.heat * 4.0);
 
         if (this.policeHasLos) {
           // Visual contact active: interceptors lead player's velocity vector to cut off escapes
-          const leadFactor = cop.role === 'intercept' ? 1.4 : 0.25;
+          const leadFactor = cop.role === 'intercept' ? (this.heat >= 5 ? 1.75 : 1.4) : 0.25;
           const directDist = Math.hypot(px - cop.x, pz - cop.z);
           targetX = directDist < 18 ? px : px + pvx * leadFactor;
           targetZ = directDist < 18 ? pz : pz + pvz * leadFactor;
         } else {
-          // Visual contact lost: drive to Last-Known Position (LKP), then sweep a radial search pattern
+          // Visual contact lost: drive to Last-Known Position (LKP), then sweep an expanding radial search
           const distToLkp = Math.hypot(this.policeLastKnownPos.x - cop.x, this.policeLastKnownPos.y - cop.z);
-          chaseSpd = Math.min(24, 13 + this.heat * 2.2);
-          if (distToLkp < 24 || this.policeLosLostSec > 3.5) {
-            const sweepRadius = 22 + (i % 3) * 14;
+          chaseSpd = Math.min(28, 13 + this.heat * 2.4);
+          if (distToLkp < 24 || this.policeLosLostSec > 3.2) {
+            const sweepRadius = 22 + (i % 3) * 14 + Math.min(26, this.policeLosLostSec * 2.0);
             const angle = this.policeSearchAngle + i * 2.1;
             targetX = this.policeLastKnownPos.x + Math.cos(angle) * sweepRadius;
             targetZ = this.policeLastKnownPos.y + Math.sin(angle) * sweepRadius;
@@ -4670,56 +5462,114 @@ export class NagaraWorld {
   }
 
   private updateGameplayCamera(dt: number) {
+    const safeDt = Math.min(0.1, dt);
     const isVehicle = Boolean(this.activeVehicle);
     const inInterior = this.currentInterior !== 'EXTERIOR';
+    const smoothRate = resolveCameraSmoothingFactor(this.drivingSettings.cameraSmoothing);
+    const shakeScale = resolveCameraShakeMultiplier(this.drivingSettings.cameraShake);
+    const effShake = this.camShake * shakeScale;
+
+    const speed = isVehicle
+      ? Math.hypot(this.activeVehicle!.vx, this.activeVehicle!.vz)
+      : Math.hypot(this.playerVelX, this.playerVelZ);
+    const speedRatio = Math.min(1, speed / (isVehicle ? 36 : 9.0));
 
     if (isVehicle && !this.draggingMouse) {
       const targetYaw = this.activeVehicle!.yaw + Math.PI;
       let diff = targetYaw - this.camYaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      this.camYaw += diff * Math.min(1, dt * 4.0);
+      // Smooth heading follow with controlled lag so corners feel cinematic without snapping
+      const yawFollow = (this.drivingSettings.cameraSmoothing === 'high' ? 3.1 : this.drivingSettings.cameraSmoothing === 'off' ? 8.0 : 4.4) * (0.75 + speedRatio * 0.5);
+      this.camYaw += diff * (1 - Math.exp(-yawFollow * safeDt));
     }
 
-    const dist = inInterior
+    // Velocity look-ahead shifts camera focus ahead of the vehicle to preview turns & intersections
+    const rawLead = isVehicle && !inInterior
+      ? computeCameraLookAheadOffset(this.activeVehicle!.vx, this.activeVehicle!.vz, 6.2)
+      : { x: 0, z: 0 };
+    const leadAlpha = 1 - Math.exp(-4.2 * safeDt);
+    this.chaseLookAheadX += (rawLead.x - this.chaseLookAheadX) * leadAlpha;
+    this.chaseLookAheadZ += (rawLead.z - this.chaseLookAheadZ) * leadAlpha;
+
+    const baseDist = inInterior
       ? Math.min(3.6, this.camDist)
       : isVehicle
-        ? this.activeVehicle!.type === 'moto'
-          ? this.camDist + 1.0
-          : this.camDist + 2.2
-        : this.camDist;
+        ? ((this.activeVehicle!.type === 'moto' ? this.camDist + 1.2 : this.camDist + 2.5) + speedRatio * 1.45) *
+          this.drivingSettings.cameraDistance
+        : this.camDist * this.drivingSettings.cameraDistance;
+
     const shoulderOffset = inInterior || !isVehicle ? 0.48 : 0;
-    const targetX = this.playerPos.x + Math.cos(this.camYaw) * shoulderOffset;
-    const targetY = this.playerPos.y + (isVehicle ? 1.75 : 1.52);
-    const targetZ = this.playerPos.z - Math.sin(this.camYaw) * shoulderOffset;
+    const anchorX = this.playerPos.x + Math.cos(this.camYaw) * shoulderOffset;
+    const anchorY = this.playerPos.y + (isVehicle ? 1.8 : 1.52);
+    const anchorZ = this.playerPos.z - Math.sin(this.camYaw) * shoulderOffset;
+
+    const lookX = anchorX + this.chaseLookAheadX * 0.45;
+    const lookZ = anchorZ + this.chaseLookAheadZ * 0.45;
+
+    const dirX = Math.sin(this.camYaw) * Math.cos(this.camPitch);
+    const dirY = Math.sin(this.camPitch);
+    const dirZ = Math.cos(this.camYaw) * Math.cos(this.camPitch);
+
+    // Narrow-street / building obstruction pull-in so walls don't block the 3D chase camera
+    let wantObstructionScale = 1.0;
+    if (!inInterior) {
+      for (let s = 1; s <= 4; s++) {
+        const frac = s * 0.25;
+        const testX = anchorX + dirX * baseDist * frac;
+        const testZ = anchorZ + dirZ * baseDist * frac;
+        if (this.hitsBuilding(testX, testZ, 0.55)) {
+          wantObstructionScale = Math.max(0.45, frac - 0.14);
+          break;
+        }
+      }
+    }
+    const obsAlpha = 1 - Math.exp(-(wantObstructionScale < this.chaseObstructionScale ? 12.0 : 4.0) * safeDt);
+    this.chaseObstructionScale += (wantObstructionScale - this.chaseObstructionScale) * obsAlpha;
+    const dist = baseDist * this.chaseObstructionScale;
 
     _camTargetPos.set(
-      targetX + Math.sin(this.camYaw) * Math.cos(this.camPitch) * dist,
-      targetY + Math.sin(this.camPitch) * dist,
-      targetZ + Math.cos(this.camYaw) * Math.cos(this.camPitch) * dist
+      anchorX + dirX * dist,
+      anchorY + dirY * dist,
+      anchorZ + dirZ * dist
     );
 
     if (inInterior) {
       const rig = this.getActiveInteriorRig(this.currentInterior)!;
       _camTargetPos.y = Math.min(rig.origin.y + 3.55, Math.max(rig.origin.y + 1.1, _camTargetPos.y));
     } else {
-      _camTargetPos.y = Math.max(0.85, _camTargetPos.y);
+      _camTargetPos.y = Math.max(1.05, _camTargetPos.y);
     }
 
-    this.camCurrentPos.lerp(_camTargetPos, Math.min(1, dt * 10));
-    const shakeX = this.camShake > 0 ? (Math.random() - 0.5) * this.camShake : 0;
-    const shakeY = this.camShake > 0 ? (Math.random() - 0.5) * this.camShake : 0;
+    const posAlpha = 1 - Math.exp(-smoothRate * safeDt);
+    this.camCurrentPos.lerp(_camTargetPos, posAlpha);
+    const shakeX = effShake > 0.001 ? (Math.random() - 0.5) * effShake : 0;
+    const shakeY = effShake > 0.001 ? (Math.random() - 0.5) * effShake : 0;
     this.camera.position.set(this.camCurrentPos.x + shakeX, this.camCurrentPos.y + shakeY, this.camCurrentPos.z);
-    _camLookTarget.set(targetX, targetY, targetZ);
+    _camLookTarget.set(lookX, anchorY, lookZ);
     this.camera.lookAt(_camLookTarget);
 
-    const speed = isVehicle
-      ? Math.hypot(this.activeVehicle!.vx, this.activeVehicle!.vz)
-      : Math.hypot(this.playerVelX, this.playerVelZ);
-    const wantFov = 58 + Math.min(10, (speed / (isVehicle ? 42 : 9.0)) * 10);
+    // Subtle speed FOV widening (restrained so perspective never distorts)
+    const wantFov = 58 + Math.min(7.5, speedRatio * 7.5);
     if (Math.abs(this.camera.fov - wantFov) > 0.05) {
-      this.camera.fov += (wantFov - this.camera.fov) * Math.min(1, dt * 6);
+      this.camera.fov += (wantFov - this.camera.fov) * (1 - Math.exp(-5.0 * safeDt));
       this.camera.updateProjectionMatrix();
+    }
+
+    if (this.retroPipeline.isEnabled()) {
+      const focusX = isVehicle ? this.activeVehicle!.x : this.playerPos.x;
+      const focusY = this.playerPos.y + (isVehicle ? 1.4 : 1.25);
+      const focusZ = isVehicle ? this.activeVehicle!.z : this.playerPos.z;
+      const orthoLead = isVehicle && !inInterior
+        ? computeCameraLookAheadOffset(this.activeVehicle!.vx, this.activeVehicle!.vz, 7.5)
+        : { x: 0, z: 0 };
+      this.retroPipeline.updateOrthoCamera(focusX, focusY, focusZ, dt, inInterior, isVehicle, effShake, {
+        lookAheadX: orthoLead.x,
+        lookAheadZ: orthoLead.z,
+        speedRatio,
+        distanceMultiplier: this.drivingSettings.cameraDistance,
+        smoothingOverride: smoothRate,
+      });
     }
   }
 
@@ -4927,6 +5777,7 @@ export class NagaraWorld {
       floodStage: this.floodStage,
       floodStageLabel: FLOOD_STAGE_LABELS[this.floodStage] ?? 'Clear',
       floodDepthM: Number(activeFloodDepth.toFixed(2)),
+      floodDepthTier: classifyFloodDepthTier(activeFloodDepth),
       powerOutageActive: this.floodStage >= 3 && this.floodStage <= 4 && !this.powerRestored,
       vehicleHealth: Math.round(this.vehicleHealth),
       currentGear: this.currentGear,
@@ -4995,6 +5846,8 @@ export class NagaraWorld {
             })
           : [],
       rowdiesRemaining: this.rowdyAmbushIds.size,
+      weaponInventory: this.getWeaponInventory(),
+      hitMarkerActive: this.hitMarkerTimer > 0,
     });
   }
 
@@ -5016,6 +5869,22 @@ export class NagaraWorld {
     this.dynamicSky?.dispose();
     this.birdFlocks?.dispose();
     this.chunkManager.dispose();
+    this.retroVegetation?.dispose(this.scene);
+    this.retroPipeline?.dispose(this.scene, this.sunLight);
+    for (const im of this.roadDetailMeshes) {
+      this.scene.remove(im);
+      im.geometry.dispose();
+      if (Array.isArray(im.material)) im.material.forEach((m) => m.dispose());
+      else im.material.dispose();
+    }
+    this.roadDetailMeshes = [];
+    if (this.headlightBeamMesh) {
+      this.scene.remove(this.headlightBeamMesh);
+      this.headlightBeamMesh.geometry.dispose();
+      const bm = this.headlightBeamMesh.material as THREE.MeshBasicMaterial;
+      bm.map?.dispose();
+      bm.dispose();
+    }
     this.composer.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentElement === this.container) {
