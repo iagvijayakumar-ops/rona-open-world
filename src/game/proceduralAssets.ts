@@ -3,6 +3,7 @@ import * as THREE from 'three';
 export interface ProceduralTextures {
   asphalt: THREE.CanvasTexture;
   asphaltRoughness: THREE.CanvasTexture;
+  asphaltBump: THREE.CanvasTexture;
   asphaltEmissive: THREE.CanvasTexture;
   sidewalk: THREE.CanvasTexture;
   glassTower: THREE.CanvasTexture;
@@ -13,6 +14,7 @@ export interface ProceduralTextures {
   oldRonaFacade: THREE.CanvasTexture;
   woodFloor: THREE.CanvasTexture;
   plasterWall: THREE.CanvasTexture;
+  plasterBump: THREE.CanvasTexture;
   marbleFloor: THREE.CanvasTexture;
   turbineFloor: THREE.CanvasTexture;
   fabricBump: THREE.CanvasTexture;
@@ -51,66 +53,74 @@ function finishTexture(
 export function createProceduralTextures(maxAnisotropy: number): ProceduralTextures {
   const aniso = Math.min(8, Math.max(1, maxAnisotropy));
 
-  // 1. 60% DOMINANT — Wet Asphalt Road Albedo (#0C101D) + Puddle Roughness (0.12 wet vs 0.78 dry) + Glowing Lane Emissive
+  // 1. 60% DOMINANT — PBR Asphalt Road Albedo + Micro-Aggregate Bump + Puddle Roughness (0.15 wet vs 0.85 dry)
   const [ac, actx] = makeCanvas(512, 512);
   const [arc, arctx] = makeCanvas(512, 512);
+  const [abc, abctx] = makeCanvas(512, 512);
   const [aec, aectx] = makeCanvas(512, 512);
 
-  actx.fillStyle = '#0C101D';
+  actx.fillStyle = '#141821';
   actx.fillRect(0, 0, 512, 512);
-  // Dry asphalt base roughness ~0.78 (rgb 200)
-  arctx.fillStyle = 'rgb(200,200,200)';
+  // Dry asphalt base roughness ~0.85 (rgb 217)
+  arctx.fillStyle = 'rgb(217,217,217)';
   arctx.fillRect(0, 0, 512, 512);
+  abctx.fillStyle = 'rgb(128,128,128)';
+  abctx.fillRect(0, 0, 512, 512);
   aectx.fillStyle = '#000000';
   aectx.fillRect(0, 0, 512, 512);
 
-  // Micro asphalt grain
-  for (let i = 0; i < 4200; i++) {
+  // Noisy micro-aggregate asphalt grain + matching bump height
+  for (let i = 0; i < 6500; i++) {
     const x = (i * 73) % 512;
     const y = (i * 197 + Math.floor(i / 7)) % 512;
-    const v = 10 + (i % 16);
-    actx.fillStyle = `rgb(${v},${v + 4},${v + 12})`;
+    const v = 16 + (i % 18);
+    actx.fillStyle = `rgb(${v},${v + 3},${v + 8})`;
     actx.fillRect(x, y, 2, 2);
+    const bv = 95 + (i % 65);
+    abctx.fillStyle = `rgb(${bv},${bv},${bv})`;
+    abctx.fillRect(x, y, 2, 2);
   }
 
-  // Procedural reflective rain puddle streaks (roughness ~0.12 => rgb 30)
+  // Procedural reflective rain puddle streaks (roughness ~0.15 => rgb 38)
   for (let p = 0; p < 16; p++) {
     const px = ((p * 89 + 40) % 440) + 36;
     const py = ((p * 137 + 20) % 480) + 16;
     const rx = 28 + (p % 4) * 18;
     const ry = 65 + (p % 3) * 38;
     const rg = arctx.createRadialGradient(px, py, 6, px, py, ry);
-    rg.addColorStop(0, 'rgb(28,28,28)');
-    rg.addColorStop(0.6, 'rgb(52,52,52)');
-    rg.addColorStop(1, 'rgba(200,200,200,0)');
+    rg.addColorStop(0, 'rgb(38,38,38)');
+    rg.addColorStop(0.6, 'rgb(70,70,70)');
+    rg.addColorStop(1, 'rgba(217,217,217,0)');
     arctx.fillStyle = rg;
     arctx.beginPath();
     arctx.ellipse(px, py, rx, ry, 0, 0, Math.PI * 2);
     arctx.fill();
 
+    // Smooth out bump inside puddle
+    abctx.fillStyle = 'rgba(128,128,128,0.65)';
+    abctx.beginPath();
+    abctx.ellipse(px, py, rx * 0.85, ry * 0.85, 0, 0, Math.PI * 2);
+    abctx.fill();
+
     // Slightly darker wet sheen in albedo
-    actx.fillStyle = 'rgba(4, 8, 18, 0.42)';
+    actx.fillStyle = 'rgba(6, 10, 18, 0.36)';
     actx.beginPath();
     actx.ellipse(px, py, rx * 0.9, ry * 0.9, 0, 0, Math.PI * 2);
     actx.fill();
   }
 
-  // Glowing Amber (#FFB703) center line + Faded Cyan (#00F5D4) dashed lane dividers
-  actx.fillStyle = '#FFB703';
-  actx.fillRect(251, 0, 10, 512);
-  aectx.fillStyle = '#FFB703';
-  aectx.fillRect(253, 0, 6, 512);
+  // Crisp realistic thin thermoplastic road paint (Traffic Yellow #F59E0B center + Matte White #E2E8F0 dashes, zero glowing cyan dots)
+  actx.fillStyle = '#F59E0B';
+  actx.fillRect(253, 0, 4, 512);
 
-  actx.fillStyle = '#00F5D4';
-  aectx.fillStyle = '#00B8A0';
-  for (let y = 14; y < 512; y += 64) {
-    actx.fillRect(126, y, 5, 34);
-    actx.fillRect(380, y, 5, 34);
-    aectx.fillRect(127, y, 3, 34);
-    aectx.fillRect(381, y, 3, 34);
+  actx.fillStyle = '#E2E8F0';
+  for (let y = 18; y < 512; y += 64) {
+    actx.fillRect(127, y, 3, 28);
+    actx.fillRect(382, y, 3, 28);
   }
   const asphalt = finishTexture(ac, aniso, 1, 12);
   const asphaltRoughness = finishTexture(arc, aniso, 1, 12, false);
+  const asphaltBump = finishTexture(abc, aniso, 1, 12, false);
   const asphaltEmissive = finishTexture(aec, aniso, 1, 12);
 
   // 2. Dark Slate Concrete Sidewalks (#161D30) + Hazard Yellow/Black Curb Trim (#FFB703 / #090B10)
@@ -136,42 +146,54 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   }
   const sidewalk = finishTexture(sc, aniso, 32, 32);
 
-  // 3. 30% SECONDARY — Tech Sector Obsidian-Blue Glass Skyscrapers (#0F172A) + 80% dark / 15% warm amber / 5% electric cyan window emissive
-  const [gc, gctx] = makeCanvas(512, 512);
-  const [gec, gectx] = makeCanvas(512, 512);
-  gctx.fillStyle = '#0F172A';
-  gctx.fillRect(0, 0, 512, 512);
+  // 3. 1024x1024 Architectural Glass Curtain-Wall Tower (Steel-Blue Glass #1E3A5F + Brushed Aluminum Mullions #64748B + Warm Interior Lights)
+  const [gc, gctx] = makeCanvas(1024, 1024);
+  const [gec, gectx] = makeCanvas(1024, 1024);
+  gctx.fillStyle = '#334155';
+  gctx.fillRect(0, 0, 1024, 1024);
   gectx.fillStyle = '#000000';
-  gectx.fillRect(0, 0, 512, 512);
+  gectx.fillRect(0, 0, 1024, 1024);
 
   for (let row = 0; row < 20; row++) {
     for (let col = 0; col < 10; col++) {
-      const x = col * 51 + 5;
-      const y = row * 25 + 4;
+      const x = col * 102 + 8;
+      const y = row * 51 + 8;
       const hash = ((row * 37 + col * 71 + 19) * 13) % 100;
-      if (hash < 5) {
-        // 5% Electric Cyan (#00F5D4)
-        gctx.fillStyle = '#00F5D4';
-        gectx.fillStyle = '#00F5D4';
-      } else if (hash < 20) {
-        // 15% Warm Amber (#FFBE0B)
-        gctx.fillStyle = '#FFBE0B';
-        gectx.fillStyle = '#FFBE0B';
+      if (hash < 18) {
+        // Warm interior office light (#FFE8A3)
+        gctx.fillStyle = '#FFE8A3';
+        gectx.fillStyle = '#FFE8A3';
+      } else if (hash < 24) {
+        // Subtle cool monitor glow
+        gctx.fillStyle = '#7DD3FC';
+        gectx.fillStyle = '#38BDF8';
       } else {
-        // 80% Dark reflective obsidian glass
-        gctx.fillStyle = hash % 2 === 0 ? '#111c33' : '#0b1324';
+        // Tinted reflective steel-blue/teal glass with subtle interior office silhouette
+        gctx.fillStyle = hash % 2 === 0 ? '#1E3A5F' : '#172E4C';
         gectx.fillStyle = '#000000';
       }
-      gctx.fillRect(x, y, 40, 17);
-      gectx.fillRect(x, y, 40, 17);
+      gctx.fillRect(x, y, 86, 36);
+      gectx.fillRect(x, y, 86, 36);
+      if (hash >= 24 && hash % 3 === 0) {
+        // Subtle interior desk/partition silhouette behind glass
+        gctx.fillStyle = 'rgba(10, 18, 32, 0.35)';
+        gctx.fillRect(x + 12, y + 20, 62, 16);
+      }
     }
   }
-  gctx.strokeStyle = '#070b14';
-  gctx.lineWidth = 4;
-  for (let r = 0; r <= 512; r += 25) {
+  // Crisp brushed-aluminum window mullions (#64748B)
+  gctx.strokeStyle = '#64748B';
+  gctx.lineWidth = 6;
+  for (let r = 0; r <= 1024; r += 51) {
     gctx.beginPath();
     gctx.moveTo(0, r);
-    gctx.lineTo(512, r);
+    gctx.lineTo(1024, r);
+    gctx.stroke();
+  }
+  for (let c = 0; c <= 1024; c += 102) {
+    gctx.beginPath();
+    gctx.moveTo(c, 0);
+    gctx.lineTo(c, 1024);
     gctx.stroke();
   }
   const glassTower = finishTexture(gc, aniso, 1, 2);
@@ -417,9 +439,20 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     [1.0, '#060811'],
   ]);
 
+  const [pbc, pbctx] = makeCanvas(256, 256);
+  pbctx.fillStyle = 'rgb(128,128,128)';
+  pbctx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 2400; i++) {
+    const bv = 100 + (i % 56);
+    pbctx.fillStyle = `rgb(${bv},${bv},${bv})`;
+    pbctx.fillRect((i * 53) % 256, (i * 97) % 256, 2, 2);
+  }
+  const plasterBump = finishTexture(pbc, aniso, 2, 1, false);
+
   return {
     asphalt,
     asphaltRoughness,
+    asphaltBump,
     asphaltEmissive,
     sidewalk,
     glassTower,
@@ -430,6 +463,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     oldRonaFacade,
     woodFloor,
     plasterWall,
+    plasterBump,
     marbleFloor,
     turbineFloor,
     fabricBump,

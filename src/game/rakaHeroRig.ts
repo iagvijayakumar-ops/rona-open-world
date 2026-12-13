@@ -814,18 +814,20 @@ export function createHeroRakaGLBRig(
         headBone.rotation.y += steer * 0.38 * m;
       }
 
-      // Arms extended forward to grip handlebars (dynamically tracking steering turn)
+      // Arms extended forward to grip handlebars (override idle arm hang cleanly)
       if (leftArmBone && leftForeArmBone) {
-        leftArmBone.rotation.x -= (0.98 + steer * 0.14) * m;
-        leftArmBone.rotation.z -= 0.24 * m;
-        leftArmBone.rotation.y += 0.18 * m;
-        leftForeArmBone.rotation.x -= (0.42 - steer * 0.12) * m;
+        leftArmBone.rotation.x = THREE.MathUtils.lerp(leftArmBone.rotation.x, 0.36 + steer * 0.14, m);
+        leftArmBone.rotation.y = THREE.MathUtils.lerp(leftArmBone.rotation.y, -1.24, m);
+        leftArmBone.rotation.z = THREE.MathUtils.lerp(leftArmBone.rotation.z, -0.38, m);
+        leftForeArmBone.rotation.x = THREE.MathUtils.lerp(leftForeArmBone.rotation.x, -0.28, m);
+        leftForeArmBone.rotation.z = THREE.MathUtils.lerp(leftForeArmBone.rotation.z, -0.42 + steer * 0.12, m);
       }
       if (rightArmBone && rightForeArmBone) {
-        rightArmBone.rotation.x -= (0.98 - steer * 0.14) * m;
-        rightArmBone.rotation.z += 0.24 * m;
-        rightArmBone.rotation.y -= 0.18 * m;
-        rightForeArmBone.rotation.x -= (0.42 + steer * 0.12) * m;
+        rightArmBone.rotation.x = THREE.MathUtils.lerp(rightArmBone.rotation.x, 0.36 - steer * 0.14, m);
+        rightArmBone.rotation.y = THREE.MathUtils.lerp(rightArmBone.rotation.y, 1.24, m);
+        rightArmBone.rotation.z = THREE.MathUtils.lerp(rightArmBone.rotation.z, 0.38, m);
+        rightForeArmBone.rotation.x = THREE.MathUtils.lerp(rightForeArmBone.rotation.x, -0.28, m);
+        rightForeArmBone.rotation.z = THREE.MathUtils.lerp(rightForeArmBone.rotation.z, 0.42 + steer * 0.12, m);
       }
 
       // Legs straddling fuel tank with knees bent onto foot pegs

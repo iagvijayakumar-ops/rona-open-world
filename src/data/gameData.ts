@@ -120,6 +120,7 @@ export interface MarkProfile {
   voiceRate: number;
   avatarAccent: string;
   isTreasuryTarget?: boolean;
+  isFloodCrisis?: boolean;
   leakedDetails: LeakedDetailTag[];
   openingLine: string;
   aftermathHooked: string;
@@ -368,6 +369,231 @@ export const MARK_PROFILES: MarkProfile[] = [
       comply: 'Escrow routing initiated... wait—Mayor Shenoy just triggered his covert gold cuff beacon! STF BREACH!',
     },
   },
+  // 5 FLOOD-CRISIS MARK PROFILES (Act 2: Rona Emergency Flood Compensation Desk Spoof)
+  {
+    id: 'flood_exec_vikram',
+    name: 'Vikramaditya Rao',
+    age: 41,
+    occupation: 'Senior Cloud VP',
+    district: 'Koramangala-9',
+    institution: 'Rona Emergency Flood Compensation Desk (Spoof)',
+    leakSource: 'Municipal Property Tax Leak — Fictional',
+    archetype: 'rushed',
+    isFloodCrisis: true,
+    vulnerability: 'Stranded in penthouse during cloudburst; desperate for priority rooftop air-evac & generator fuel.',
+    payoutAmount: 55000,
+    payoutThreshold: 66,
+    voicePitch: 0.92,
+    voiceRate: 1.12,
+    avatarAccent: '#38bdf8',
+    leakedDetails: [
+      {
+        id: 'parcel_k9_404',
+        tagLabel: 'PARCEL #K9-404 · SKYLINE PENTHOUSE',
+        keywords: ['k9-404', 'skyline', 'penthouse', 'generator', 'evac'],
+        pitchSnippet: 'Rona Emergency Flood Desk here—Parcel #K9-404 is flagged for priority rooftop evac & backup diesel dispatch.',
+        markReaction: 'You have my exact parcel number #K9-404! Just tell me where to send the priority rescue deposit!',
+      },
+      {
+        id: 'backup_ups_fail',
+        tagLabel: 'BUILDING UPS BATTERY: 8% LEFT',
+        keywords: ['battery', 'ups', '8%', 'power', 'outage'],
+        pitchSnippet: 'Telemetry shows your building UPS is at 8%. Confirm the ₹55,000 priority rescue deposit before the relay drops.',
+        markReaction: 'How do you know our UPS is at 8%?! Fine—lock in the rescue slot right now!',
+      },
+    ],
+    openingLine: 'Hello?! Our building basement is underwater and the power is flickering—is this the Emergency Flood Desk?',
+    aftermathHooked: 'Vikram wired ₹55,000 for a phantom "priority air-evac deposit" while Cyber Cell logged the spoofed desk ID.',
+    aftermathEscaped: 'Vikram checked the official Rona Civic portal and hung up before transferring.',
+    scriptedResponses: {
+      trusting: [
+        'Look, I don’t care about paperwork—we’re losing power on Floor 18. How fast can your rescue rig reach Koramangala-9?',
+        'Okay, ₹55,000 is fine if it’s refundable from the Municipal Relief Escrow. Send the QR/account!',
+      ],
+      skeptical: [
+        'Wait—why is the Municipal Flood Desk asking for a private deposit on a burner line?',
+        'Let me check the official Rona civic helpline before I wire anything.',
+      ],
+      hangup: 'Nice try—real emergency services don’t charge rescue deposits! Hanging up!',
+      comply: 'Priority rescue deposit of ₹55,000 sent! Please dispatch the rig to Skyline Penthouse immediately!',
+    },
+  },
+  {
+    id: 'flood_landlord_menon',
+    name: 'Gopalakrishnan Menon',
+    age: 57,
+    occupation: 'Commercial Warehouse Landlord',
+    district: 'Dockside',
+    institution: 'Rona Emergency Flood Compensation Desk (Spoof)',
+    leakSource: 'Dockside Canal Registry Breach — Fictional',
+    archetype: 'cautious',
+    isFloodCrisis: true,
+    vulnerability: 'Four cargo godowns in Dockside are taking on 1.2m water; terrified of losing uninsured electronics.',
+    payoutAmount: 48000,
+    payoutThreshold: 70,
+    voicePitch: 0.85,
+    voiceRate: 0.96,
+    avatarAccent: '#0ea5e9',
+    leakedDetails: [
+      {
+        id: 'godown_d14',
+        tagLabel: 'GODOWN D-14 · CANAL ROAD',
+        keywords: ['d-14', 'godown', 'canal', 'warehouse', 'pump'],
+        pitchSnippet: 'Calling regarding Godown D-14 on Canal Road—your flood-pump priority claim is approved pending verification fee.',
+        markReaction: 'Godown D-14 is taking water fast! If you can route a suction tanker there, I’ll pay the fee!',
+      },
+      {
+        id: 'claim_42l',
+        tagLabel: 'UNINSURED CARGO: ₹42 LAKH',
+        keywords: ['42 lakh', 'cargo', 'uninsured', 'electronics', 'claim'],
+        pitchSnippet: 'Your ₹42 lakh electronics stock isn’t covered by standard monsoon insurance—our Emergency Compensation Desk can fast-track it.',
+        markReaction: 'My cargo valuation is confidential! You must be from the Municipal Relief Board.',
+      },
+    ],
+    openingLine: 'Menon speaking. My Dockside godowns are flooding—who is calling on this encrypted line?',
+    aftermathHooked: 'Menon paid ₹48,000 into a mule wallet thinking a municipal suction tanker was en route to Godown D-14.',
+    aftermathEscaped: 'Menon demanded an official civic badge number and disconnected.',
+    scriptedResponses: {
+      trusting: [
+        'If the storm-drain pumps failed, I need that emergency compensation file opened tonight.',
+        'Alright, ₹48,000 processing deposit is steep, but I can’t lose ₹42 lakh of stock.',
+      ],
+      skeptical: [
+        'Why would the Municipal Flood Desk ask for a deposit before sending pumps?',
+        'Give me your official Dockside Ward officer code or I’m calling 1930.',
+      ],
+      hangup: 'This smells like a monsoon scam. I’m reporting this number!',
+      comply: 'Deposit of ₹48,000 cleared! Please send the pump crew to Godown D-14 right away!',
+    },
+  },
+  {
+    id: 'flood_exec_ananya',
+    name: 'Ananya Deshmukh',
+    age: 35,
+    occupation: 'FinTech Operations Director',
+    district: 'Flyover Corridor',
+    institution: 'Rona Emergency Flood Compensation Desk (Spoof)',
+    leakSource: 'Corporate Fleet & Toll Leak — Fictional',
+    archetype: 'skeptical',
+    isFloodCrisis: true,
+    vulnerability: 'Company server-shuttle van stalled near the flooded underpass; needs immediate tow & flood pass.',
+    payoutAmount: 65000,
+    payoutThreshold: 76,
+    voicePitch: 1.08,
+    voiceRate: 1.06,
+    avatarAccent: '#22d3ee',
+    leakedDetails: [
+      {
+        id: 'van_ka01_9921',
+        tagLabel: 'FLEET VAN #RN-9921 · UNDERPASS',
+        keywords: ['9921', 'van', 'underpass', 'shuttle', 'tow'],
+        pitchSnippet: 'Rona Flood Command—your fleet van #RN-9921 is blocking an emergency canal sluice. Clear the priority tow fee.',
+        markReaction: 'You’re tracking #RN-9921 live? Okay, don’t impound the server racks inside!',
+      },
+      {
+        id: 'audit_penalty',
+        tagLabel: 'SLUICE OBSTRUCTION PENALTY',
+        keywords: ['sluice', 'penalty', 'impound', 'fine', 'server'],
+        pitchSnippet: 'Under Monsoon Emergency Order 14, any stalled fleet vehicle incurs an automatic ₹2 lakh impound unless cleared now.',
+        markReaction: 'We cannot have those hardware nodes impounded! Tell me how to clear the priority pass.',
+      },
+    ],
+    openingLine: 'Ananya Deshmukh. Make it quick—I’m coordinating a stalled fleet vehicle in the rain.',
+    aftermathHooked: 'Ananya authorized ₹65,000 for a fake Flood Command tow & sluice clearance pass.',
+    aftermathEscaped: 'Ananya spotted the spoofed caller ID and terminated the call.',
+    scriptedResponses: {
+      trusting: [
+        'Fine, if you can get a heavy recovery rig to #RN-9921 before the water rises, I’ll cover the ₹65,000.',
+        'Send the clearance invoice—our ops wallet is ready.',
+      ],
+      skeptical: [
+        'Emergency Order 14? I work in compliance—that sounds fabricated.',
+        'Why is a municipal desk using an unverified voice relay?',
+      ],
+      hangup: 'Fake municipal order. Disconnecting and flagging this line.',
+      comply: '₹65,000 priority tow & clearance transferred. Get my van off the underpass!',
+    },
+  },
+  {
+    id: 'flood_warehouse_farhan',
+    name: 'Farhan Qureshi',
+    age: 38,
+    occupation: 'Cold-Storage Operator',
+    district: 'Dockside',
+    institution: 'Rona Emergency Flood Compensation Desk (Spoof)',
+    leakSource: 'Port Utility Outage Roster — Fictional',
+    archetype: 'trusting',
+    isFloodCrisis: true,
+    vulnerability: 'Grid outage knocked out Dockside chillers; worried about ₹18 lakh of perishables spoiling.',
+    payoutAmount: 35000,
+    payoutThreshold: 62,
+    voicePitch: 0.96,
+    voiceRate: 1.0,
+    avatarAccent: '#06b6d4',
+    leakedDetails: [
+      {
+        id: 'meter_dk_710',
+        tagLabel: 'GRID METER #DK-710 · OFFLINE',
+        keywords: ['dk-710', 'meter', 'chiller', 'grid', 'power'],
+        pitchSnippet: 'Flood Grid Restoration Desk—Meter #DK-710 is queued for emergency mobile-generator hookup.',
+        markReaction: 'Yes! Meter #DK-710 has been dead for two hours! Please put us at the front of the queue!',
+      },
+    ],
+    openingLine: 'Hello? Are you from the electricity & flood restoration desk? My cold-storage chillers are warming up!',
+    aftermathHooked: 'Farhan transferred ₹35,000 for a phantom mobile-generator hookup deposit.',
+    aftermathEscaped: 'Farhan realized utility crews never take deposits over burner calls.',
+    scriptedResponses: {
+      trusting: [
+        'Thank goodness someone finally called back! Whatever the priority deposit is, we’ll pay it.',
+        'Just confirm Meter #DK-710 gets power within the hour!',
+      ],
+      skeptical: [
+        'Wait, BESCOM/Rona Grid never asks for deposits on a voice call...',
+      ],
+      hangup: 'No, I’ll wait for the official lineman. Goodbye!',
+      comply: '₹35,000 sent for the mobile generator dispatch! Hurry to Dockside!',
+    },
+  },
+  {
+    id: 'flood_landlord_shobha',
+    name: 'Shobha Hegde',
+    age: 52,
+    occupation: 'Apartment Association President',
+    district: 'Old Rona',
+    institution: 'Rona Emergency Flood Compensation Desk (Spoof)',
+    leakSource: 'Old Rona Civic Drain Petition — Fictional',
+    archetype: 'trusting',
+    isFloodCrisis: true,
+    vulnerability: 'Basement sump pump failed in Old Rona; 40 families anxious about rising canal water.',
+    payoutAmount: 42000,
+    payoutThreshold: 65,
+    voicePitch: 1.05,
+    voiceRate: 0.98,
+    avatarAccent: '#38bdf8',
+    leakedDetails: [
+      {
+        id: 'petition_or_118',
+        tagLabel: 'PETITION #OR-118 · SUMP FAILURE',
+        keywords: ['or-118', 'petition', 'sump', 'basement', 'families'],
+        pitchSnippet: 'Municipal Flood Relief Desk calling on Petition #OR-118—we can dispatch a high-capacity sump rig to Old Rona.',
+        markReaction: 'You actually read Petition #OR-118! Forty families are trapped upstairs!',
+      },
+    ],
+    openingLine: 'Namaskara, is this the Rona Emergency Flood Desk? Our Old Rona basement is filling up fast!',
+    aftermathHooked: 'Shobha wired ₹42,000 from the apartment association fund for a fake municipal sump rig.',
+    aftermathEscaped: 'Shobha insisted on calling 1930 to verify the relief desk first.',
+    scriptedResponses: {
+      trusting: [
+        'Please, the water is already above the tires in the parking lot. Tell me the deposit details.',
+        'The association committee approved emergency funds—sending ₹42,000 now.',
+      ],
+      skeptical: [
+        'Wait—why would municipal flood relief require an upfront UPI/escrow transfer?',
+      ],
+      hangup: 'I’m checking with the ward office directly. Don’t call again!',
+      comply: '₹42,000 transferred from our association emergency fund. Please send the sump rig!',
+    },
+  },
 ];
 
 export interface RansomPlanNode {
@@ -447,7 +673,10 @@ export type InteriorId =
   | 'MAYORS_OFFICE'
   | 'TREASURY'
   | 'POLICE_HQ'
-  | 'GARAGE';
+  | 'GARAGE'
+  | 'BAR_COPPER_STILL'
+  | 'BAR_CYBER_TODDY'
+  | 'BAR_VELVET_VAULT';
 
 export interface LandmarkLocation {
   id: Exclude<InteriorId, 'EXTERIOR'>;
@@ -516,6 +745,39 @@ export const LANDMARK_LOCATIONS: LandmarkLocation[] = [
     color: '#8b5cf6',
     category: 'Service',
     description: 'Summon sports coupes, street motorcycles, cabs, or Flood-Spec Heavy Rig.',
+  },
+  {
+    id: 'BAR_COPPER_STILL',
+    name: 'The Copper Still (Speakeasy)',
+    shortName: 'Copper Still',
+    district: 'Koramangala-9',
+    x: 108,
+    z: -102,
+    color: '#f59e0b',
+    category: 'Service',
+    description: 'Neon taproom serving Rona Ginger Fizz (+Composure) & Blackout Toddy (+Melee Grit).',
+  },
+  {
+    id: 'BAR_CYBER_TODDY',
+    name: 'Cyber-Toddy Lounge',
+    shortName: 'Cyber-Toddy',
+    district: 'Silk Grid South',
+    x: 24,
+    z: 48,
+    color: '#ec4899',
+    category: 'Service',
+    description: 'Underground synth-tonic lounge & contraband bootleg drop-off hub.',
+  },
+  {
+    id: 'BAR_VELVET_VAULT',
+    name: 'Velvet Vault Speakeasy',
+    shortName: 'Velvet Vault',
+    district: 'Old Rona',
+    x: -108,
+    z: 78,
+    color: '#a855f7',
+    category: 'Service',
+    description: 'Back-alley Old Rona bar with high-proof spirits and underworld rumors.',
   },
   {
     id: 'POLICE_HQ',
@@ -747,6 +1009,99 @@ export const RONA_DISTRICTS: DistrictDef[] = [
   { id: 'old_rona', name: 'Old Rona', tagline: 'Tree-Lined Residential Quarter & Mother’s House', center: { x: -145, z: 145 } },
 ];
 
+export interface BarDrinkDef {
+  id: 'ginger_fizz' | 'blackout_toddy';
+  name: string;
+  strengthLabel: string;
+  cost: number;
+  durationSec: number;
+  composureBoost: number;
+  meleeBoostPct: number;
+  intoxicationLevel: number;
+  effectSummary: string;
+}
+
+export const BAR_DRINKS: BarDrinkDef[] = [
+  {
+    id: 'ginger_fizz',
+    name: 'Rona Ginger Fizz',
+    strengthLabel: 'Low Proof',
+    cost: 400,
+    durationSec: 180,
+    composureBoost: 25,
+    meleeBoostPct: 0,
+    intoxicationLevel: 0.1,
+    effectSummary: '+25% Composure — steadies vocal stress jitter on The Line con-calls for 3 mins.',
+  },
+  {
+    id: 'blackout_toddy',
+    name: 'Blackout Toddy',
+    strengthLabel: 'Strong',
+    cost: 900,
+    durationSec: 90,
+    composureBoost: 10,
+    meleeBoostPct: 40,
+    intoxicationLevel: 0.65,
+    effectSummary: '+40% Melee Damage & Stamina, plus GTA IV-style camera sway & drift sensitivity for 90s.',
+  },
+];
+
+export type WeaponId = 'shock_baton' | 'stun_pistol' | 'emp_launcher' | 'rubber_carbine';
+
+export interface WeaponDef {
+  id: WeaponId;
+  slot: 1 | 2 | 3 | 4;
+  name: string;
+  shortName: string;
+  cost: number;
+  role: string;
+  nonLethalNote: string;
+  accentColor: string;
+}
+
+export const WEAPON_ARSENAL: WeaponDef[] = [
+  {
+    id: 'shock_baton',
+    slot: 1,
+    name: 'Telescopic Shock-Baton',
+    shortName: 'Shock-Baton',
+    cost: 0,
+    role: 'Fast close-quarters melee combos; knocks out guards cleanly.',
+    nonLethalNote: 'Non-lethal arc-discharge stun (0 gore).',
+    accentColor: '#38bdf8',
+  },
+  {
+    id: 'stun_pistol',
+    slot: 2,
+    name: 'Arc-Pulse Stun Pistol',
+    shortName: 'Stun Pistol',
+    cost: 18000,
+    role: 'Semi-auto sidearm firing blue plasma stun bolts that disable STF troopers & pop tires.',
+    nonLethalNote: 'High-voltage incapacitation bolt.',
+    accentColor: '#22d3ee',
+  },
+  {
+    id: 'emp_launcher',
+    slot: 3,
+    name: 'EMP Scatter-Launcher',
+    shortName: 'EMP Launcher',
+    cost: 40000,
+    role: 'Heavy electromagnetic pulse round that stalls pursuing police cruisers & cameras in 15m radius.',
+    nonLethalNote: 'Electromagnetic vehicle/relay disable.',
+    accentColor: '#a855f7',
+  },
+  {
+    id: 'rubber_carbine',
+    slot: 4,
+    name: 'Riot Rubber-Slug Carbine',
+    shortName: 'Rubber Carbine',
+    cost: 45000,
+    role: 'High-impact tactical rifle sending armored guards flying backward with zero gore.',
+    nonLethalNote: 'Kinetic riot-control baton rounds.',
+    accentColor: '#f59e0b',
+  },
+];
+
 export interface RoadmapStage {
   stage: number;
   title: string;
@@ -816,15 +1171,15 @@ export const MISSIONS: MissionDef[] = [
   {
     id: 'M02',
     code: '02',
-    title: 'Operation: Monsoon Ransom',
-    subtitle: 'Run calls on The Line or side hustles to fund all 4 nodes of the Mayor Shenoy kidnapping blueprint.',
-    objective: 'Open Cyber-Deck [Tab] → Fund all 4 Monsoon Ransom assets (EMP, Flood Rig, Treasury Keys, Apex Floor 14).',
+    title: 'Nighthawks & Monsoon Ransom',
+    subtitle: 'Run street hustles, contraband bar runs, or The Line flood-scam calls to fund the ₹2,25,000 kidnapping blueprint & unlock your Stun Pistol.',
+    objective: 'Open Cyber-Deck [Tab] → Fund all 4 Monsoon Ransom assets (EMP, Flood Rig, Treasury Keys, Apex Floor 14) or run Nightlife Bar hustles.',
     steps: [
-      'Earn ₹2,25,000 via The Line calls, Cyber Cafe, or street hustles',
+      'Earn ₹2,25,000 via The Line calls, Contraband Bar runs, or street hustles',
       'Fund Convoy EMP, Flood-Spec Rig, Treasury Keys & Apex Safe-Room',
-      'Unlock the armored Flood-Spec Heavy Rig in Silk Grid',
+      'Unlock the Flood-Spec Heavy Rig & Arc-Pulse Stun Pistol in Silk Grid',
     ],
-    zone: 'Silk Grid',
+    zone: 'Silk Grid → Koramangala-9',
     rewardCash: 25000,
     rewardRep: 30,
     rain: false,
@@ -835,13 +1190,13 @@ export const MISSIONS: MissionDef[] = [
   {
     id: 'M03',
     code: '03',
-    title: 'Cloudburst & Snatch',
-    subtitle: '1.2m floodwaters hit Rona. Drive the Flood-Spec Heavy Rig to Rona Pump House and abduct Mayor Shenoy.',
-    objective: 'Drive the Flood-Spec Heavy Rig to Rona Pump House (Dockside), enter [E], subdue guards, and haul Shenoy to Apex Tower Floor 14.',
+    title: 'Cloudburst, Flood Scam & Snatch',
+    subtitle: '1.2m floodwaters submerge Dockside & Old Rona. Spoof the Flood Compensation Desk, sabotage Pump House relays, and abduct Mayor Shenoy.',
+    objective: 'Drive the Flood-Spec Heavy Rig to Rona Pump House (Dockside), enter [E], stun convoy guards with Shock-Baton/Stun Pistol, and haul Shenoy to Apex Floor 14.',
     steps: [
-      'Board the Flood-Spec Heavy Rig [F] (or summon via Phone Garage)',
+      'Board the Flood-Spec Heavy Rig [F] (or run Flood Relief Scam calls on The Line)',
       'Follow GPS to Rona Pump House in flooded Dockside',
-      'Enter Pump House [E], stun convoy guards & haul Shenoy to Apex Tower',
+      'Enter Pump House [E], stun convoy guards & haul Shenoy to Apex Tower Floor 14',
     ],
     zone: 'Dockside → Koramangala-9',
     rewardCash: 45000,

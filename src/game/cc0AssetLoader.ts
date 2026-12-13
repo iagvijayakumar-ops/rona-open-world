@@ -486,46 +486,67 @@ export function cloneCyberpunkRoadProp(
   return wrapper;
 }
 
+let sharedOrganicLeafMat: THREE.MeshStandardMaterial | null = null;
+let sharedOrganicBarkMat: THREE.MeshStandardMaterial | null = null;
+
+function createColoredIcosahedron(radius: number, seed: number, yNormOffset = 0): THREE.BufferGeometry {
+  const geo = new THREE.IcosahedronGeometry(radius, 1);
+  const pos = geo.getAttribute('position');
+  const colors = new Float32Array(pos.count * 3);
+  const deep = new THREE.Color('#1B4332');
+  const mid = new THREE.Color('#2D6A4F');
+  const top = new THREE.Color('#52B788');
+  const c = new THREE.Color();
+
+  for (let i = 0; i < pos.count; i++) {
+    const ny = pos.getY(i) / Math.max(0.01, radius) + yNormOffset;
+    const t = THREE.MathUtils.clamp((ny + 1) * 0.5, 0, 1);
+    if (t < 0.5) {
+      c.copy(deep).lerp(mid, t * 2);
+    } else {
+      c.copy(mid).lerp(top, (t - 0.5) * 2);
+    }
+    const jitter = 0.92 + (((i + seed) * 17) % 16) * 0.01;
+    colors[i * 3] = Math.min(1, c.r * jitter);
+    colors[i * 3 + 1] = Math.min(1, c.g * jitter);
+    colors[i * 3 + 2] = Math.min(1, c.b * jitter);
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return geo;
+}
+
 /**
- * Clone Kenney Nature Kit trees & bushes with realistic natural dark forest foliage
- * inside matte weathered concrete planters (zero glowing planter rims!).
+ * Build layered organic trees (tapered bark trunk + branch forks + 14 overlapping
+ * vertex-colored IcosahedronGeometry foliage puffs) inside matte concrete planters.
  */
 export function cloneCyberpunkFoliage(
-  gltf: GLTF | undefined,
+  _gltf: GLTF | undefined,
   scale: number,
   textures: ProceduralTextures,
   isBush = false,
   seed = 0
 ): THREE.Group | null {
-  const wrapper = cloneStaticGLB(gltf, scale, !isBush, true);
-  if (!wrapper) return null;
-
   const mats = getGroundedCityMatBank(textures);
-  let partIdx = 0;
+  if (!sharedOrganicLeafMat) {
+    sharedOrganicLeafMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.78,
+      metalness: 0.04,
+      flatShading: true,
+    });
+  }
+  if (!sharedOrganicBarkMat) {
+    sharedOrganicBarkMat = new THREE.MeshStandardMaterial({
+      color: 0x3f2e21,
+      roughness: 0.92,
+      metalness: 0.04,
+    });
+  }
 
-  wrapper.traverse((child) => {
-    if ((child as THREE.Mesh).isMesh) {
-      const m = child as THREE.Mesh;
-      const origMats = Array.isArray(m.material) ? m.material : [m.material];
-      const nextMats = origMats.map((om) => {
-        const name = `${om?.name || ''} ${m.name || ''}`.toLowerCase();
-        const std = om as THREE.MeshStandardMaterial;
-        const isWood =
-          /trunk|wood|bark|stem|brown/i.test(name) ||
-          (std?.color && std.color.r > std.color.g * 1.15);
-        if (isWood) return mats.trunkDark;
-        partIdx++;
-        return (partIdx + seed) % 2 === 0 ? mats.foliageBase : mats.foliageMid;
-      });
-      m.material = Array.isArray(m.material) ? nextMats : nextMats[0];
-    }
-  });
-
-  const planterRadius = isBush ? 1.1 : 1.3;
-  const planterH = isBush ? 0.34 : 0.44;
-  wrapper.children.forEach((c) => {
-    c.position.y += planterH * 0.58;
-  });
+  const wrapper = new THREE.Group();
+  const s = isBush ? Math.max(0.65, scale * 0.34) : Math.max(0.85, scale / 5.6);
+  const planterRadius = isBush ? 1.0 : 1.25;
+  const planterH = isBush ? 0.3 : 0.42;
 
   const planter = new THREE.Mesh(
     new THREE.BoxGeometry(planterRadius * 2, planterH, planterRadius * 2),
@@ -535,6 +556,71 @@ export function cloneCyberpunkFoliage(
   planter.receiveShadow = true;
   planter.castShadow = true;
   wrapper.add(planter);
+
+  if (isBush) {
+    const puffCount = 4;
+    for (let i = 0; i < puffCount; i++) {
+      const ang = (i / puffCount) * Math.PI * 2 + seed * 0.6;
+      const r = (0.38 + (i % 2) * 0.14) * s;
+      const mesh = new THREE.Mesh(createColoredIcosahedron(r, seed + i), sharedOrganicLeafMat);
+      mesh.position.set(Math.cos(ang) * 0.32 * s, planterH + r * 0.65, Math.sin(ang) * 0.32 * s);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      wrapper.add(mesh);
+    }
+    return wrapper;
+  }
+
+  // Tapered bark trunk + 3 branch forks
+  const trunkH = 2.8 * s;
+  const trunk = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.14 * s, 0.25 * s, trunkH, 8),
+    sharedOrganicBarkMat
+  );
+  trunk.position.y = planterH + trunkH * 0.5;
+  trunk.castShadow = true;
+  trunk.receiveShadow = true;
+  wrapper.add(trunk);
+
+  for (let b = 0; b < 3; b++) {
+    const bAng = (b / 3) * Math.PI * 2 + seed * 0.8;
+    const branch = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.06 * s, 0.11 * s, 1.3 * s, 6),
+      sharedOrganicBarkMat
+    );
+    branch.position.set(
+      Math.cos(bAng) * 0.38 * s,
+      planterH + trunkH * 0.82,
+      Math.sin(bAng) * 0.38 * s
+    );
+    branch.rotation.z = -Math.cos(bAng) * 0.55;
+    branch.rotation.x = Math.sin(bAng) * 0.55;
+    branch.castShadow = true;
+    wrapper.add(branch);
+  }
+
+  // 14 overlapping IcosahedronGeometry foliage puffs for lush organic canopy
+  const canopyBaseY = planterH + trunkH * 0.92;
+  const puffCount = 14;
+  for (let i = 0; i < puffCount; i++) {
+    const layer = i < 6 ? 0 : i < 11 ? 1 : 2;
+    const ang = ((i * 2.39996) + seed * 0.7) % (Math.PI * 2);
+    const radSpread = layer === 0 ? 1.05 * s : layer === 1 ? 0.68 * s : 0.22 * s;
+    const yOff = layer === 0 ? 0.15 * s : layer === 1 ? 0.85 * s : 1.45 * s;
+    const puffR = (0.72 + ((i + seed) % 4) * 0.13 - layer * 0.08) * s;
+    const puff = new THREE.Mesh(
+      createColoredIcosahedron(puffR, seed + i * 3, layer * 0.25),
+      sharedOrganicLeafMat
+    );
+    puff.position.set(
+      Math.cos(ang) * radSpread,
+      canopyBaseY + yOff,
+      Math.sin(ang) * radSpread
+    );
+    puff.castShadow = true;
+    puff.receiveShadow = true;
+    wrapper.add(puff);
+  }
 
   return wrapper;
 }

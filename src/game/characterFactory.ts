@@ -623,6 +623,7 @@ export function createRakaDetectiveRig(
     angularVel = 0,
     holdingPhone = false,
     isCrouching = false,
+    ridingMoto,
     actionState = 'normal',
     actionProgress = 0,
     onFootstep,
@@ -652,7 +653,24 @@ export function createRakaDetectiveRig(
     let rLegX = isCrouching ? -0.35 : 0;
     let rKneeX = isCrouching ? 0.78 : 0.04;
 
-    if (actionState === 'surrender') {
+    if (ridingMoto?.active) {
+      const steer = ridingMoto.steer ?? 0;
+      hipY = 0.78;
+      torsoPitch = 0.34;
+      torsoRoll = -steer * 0.12;
+      headPitch = -0.24;
+      headYaw = steer * 0.28;
+      lArmX = -1.16 - steer * 0.14;
+      lArmZ = 0.16;
+      lForeX = -0.34;
+      rArmX = -1.16 + steer * 0.14;
+      rArmZ = -0.16;
+      rForeX = -0.34;
+      lLegX = -0.88;
+      lKneeX = 1.28;
+      rLegX = -0.88;
+      rKneeX = 1.28;
+    } else if (actionState === 'surrender') {
       hipY = 0.62;
       torsoPitch = 0.08;
       headPitch = 0.25;

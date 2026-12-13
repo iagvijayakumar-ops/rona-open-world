@@ -1,0 +1,51 @@
+{
+  "version": "2.0",
+  "fictionalDisclaimer": "All names, institutions, parcels, and emergency desks are 100% fictional for SIGNAL ZERO: UNDERWORLD (RONA).",
+  "floodCrisisMarks": [
+    {
+      "id": "flood_exec_vikram",
+      "name": "Vikramaditya Rao",
+      "occupation": "Senior Cloud VP",
+      "district": "Koramangala-9",
+      "spoofDesk": "Rona Emergency Flood Compensation Desk",
+      "payoutAmount": 55000,
+      "leakedTag": "PARCEL #K9-404 · SKYLINE PENTHOUSE"
+    },
+    {
+      "id": "flood_landlord_menon",
+      "name": "Gopalakrishnan Menon",
+      "occupation": "Commercial Warehouse Landlord",
+      "district": "Dockside",
+      "spoofDesk": "Rona Emergency Flood Compensation Desk",
+      "payoutAmount": 48000,
+      "leakedTag": "GODOWN D-14 · CANAL ROAD"
+    },
+    {
+      "id": "flood_exec_ananya",
+      "name": "Ananya Deshmukh",
+      "occupation": "FinTech Operations Director",
+      "district": "Flyover Corridor",
+      "spoofDesk": "Rona Emergency Flood Compensation Desk",
+      "payoutAmount": 65000,
+      "leakedTag": "FLEET VAN #RN-9921 · UNDERPASS"
+    },
+    {
+      "id": "flood_warehouse_farhan",
+      "name": "Farhan Qureshi",
+      "occupation": "Cold-Storage Operator",
+      "district": "Dockside",
+      "spoofDesk": "Rona Emergency Flood Compensation Desk",
+      "payoutAmount": 35000,
+      "leakedTag": "GRID METER #DK-710 · OFFLINE"
+    },
+    {
+      "id": "flood_landlord_shobha",
+      "name": "Shobha Hegde",
+      "occupation": "Apartment Association President",
+      "district": "Old Rona",
+      "spoofDesk": "Rona Emergency Flood Compensation Desk",
+      "payoutAmount": 42000,
+      "leakedTag": "PETITION #OR-118 · SUMP FAILURE"
+    }
+  ]
+}

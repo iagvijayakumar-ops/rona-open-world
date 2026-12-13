@@ -26,6 +26,8 @@ import {
 } from 'lucide-react';
 import { FLOOD_STAGE_LABELS, NagaraWorld, TimeOfDay, WorldTelemetry } from './game/NagaraWorld';
 import {
+  BAR_DRINKS,
+  BarDrinkDef,
   CUTSCENE_A_BEATS,
   CUTSCENE_B_BEATS,
   CUTSCENE_B_BETRAYAL_BEATS,
@@ -45,6 +47,8 @@ import {
   SMARTPHONE_CONTACTS,
   SmartphoneMessage,
   TelemetryLogRow,
+  WEAPON_ARSENAL,
+  WeaponId,
 } from './data/gameData';
 import { BurnerPhoneModal, PhoneTab as CyberDeckTab } from './components/BurnerPhoneModal';
 import { LiquidBurnerOverlay } from './components/LiquidBurnerOverlay';
@@ -74,9 +78,12 @@ import { MARK_PROFILES } from './data/gameData';
 import { HudSettings, loadHudSettings, saveHudSettings } from './data/hudSettings';
 import {
   ActiveJobState,
+  createHustleJobFromBeacon,
   DEFAULT_VEHICLE_MODS,
   generateJobBoard,
   generateRandomWorldEvent,
+  HustleBeaconDef,
+  OPEN_CITY_HUSTLE_BEACONS,
   RepeatableJob,
   VehicleModConfig,
   WorldEventAlert,
@@ -144,6 +151,9 @@ const INITIAL_TELEMETRY: WorldTelemetry = {
   customWaypoint: null,
   nearDronePrompt: null,
   nearStealthTakedown: null,
+  nearHustlePrompt: null,
+  activeWeapon: 'shock_baton',
+  unlockedWeapons: ['shock_baton'],
   evidenceCollected: 0,
 };
 
@@ -336,6 +346,17 @@ export default function App() {
     return null;
   });
   const [logs, setLogs] = useState<TelemetryLogRow[]>([]);
+  const [barMenuOpen, setBarMenuOpen] = useState(false);
+  const [weaponWheelOpen, setWeaponWheelOpen] = useState(false);
+  const [modeSelectorOpen, setModeSelectorOpen] = useState(true);
+  const [unlockedWeapons, setUnlockedWeapons] = useState<WeaponId[]>(['shock_baton']);
+  const [activeDrinkBuff, setActiveDrinkBuff] = useState<{
+    name: string;
+    composureBoost: number;
+    meleeBoostPct: number;
+    intoxicationLevel: number;
+    expiresAtMs: number;
+  } | null>(null);
 
   const activeMission: MissionDef = MISSIONS[Math.min(activeMissionIdx, MISSIONS.length - 1)];
 
@@ -846,6 +867,7 @@ export default function App() {
   const onInterceptDroneRef = useRef<() => void>(() => {});
   const onCollectEvidenceRef = useRef<(count: number) => void>(() => {});
   const onJobMarkerInteractRef = useRef<() => void>(() => {});
+  const onHustleBeaconInteractRef = useRef<(id: HustleBeaconDef['id']) => void>(() => {});
   const onVehicleDamageRef = useRef<(amount: number) => void>(() => {});
 
   useEffect(() => {
@@ -1001,7 +1023,40 @@ export default function App() {
       } else if (hotspotId === 'garage_terminal') {
         setGarageModalTab('garage');
         setGarageModalOpen(true);
+      } else if (
+        hotspotId === 'bar_counter_copper' ||
+        hotspotId === 'bar_counter_cyber' ||
+        hotspotId === 'bar_counter_velvet'
+      ) {
+        soundEngine.playUiClick();
+        setBarMenuOpen(true);
       }
+    };
+
+    onHustleBeaconInteractRef.current = (hustleId) => {
+      const beacon = OPEN_CITY_HUSTLE_BEACONS.find((b) => b.id === hustleId);
+      if (!beacon) return;
+      if (beacon.requiresFlood && floodStage < 2) {
+        showToast('Flood-Relief Supply Hijack activates during Monsoon Floods (Stage 2+). Toggle Flood in HUD!');
+        return;
+      }
+      const job = createHustleJobFromBeacon(beacon);
+      setActiveWorldEvent(null);
+      setActiveJob({
+        job,
+        phase: 'deliver',
+        timeRemainingSec: job.timeLimitSec,
+        startedAtMs: Date.now(),
+        vehicleDamageTaken: 0,
+      });
+      worldRef.current?.setJobMarker({
+        x: job.targetX,
+        z: job.targetZ,
+        label: job.objectivePrompt,
+        colorHex: beacon.colorHex,
+      });
+      soundEngine.playMissionChime();
+      pushNotification('STREET HUSTLE', beacon.title, beacon.description, 'amber');
     };
 
     onJobMarkerInteractRef.current = () => {
@@ -1091,6 +1146,9 @@ export default function App() {
           TREASURY: 'Entered Rona Municipal Treasury.',
           POLICE_HQ: 'Entered Rona Police & Cyber STF HQ.',
           GARAGE: 'Entered Underground Mod Garage.',
+          BAR_COPPER_STILL: 'Entered The Copper Still Speakeasy (Koramangala-9).',
+          BAR_CYBER_TODDY: 'Entered Cyber-Toddy Lounge (Silk Grid South).',
+          BAR_VELVET_VAULT: 'Entered Velvet Vault Speakeasy (Old Rona).',
         };
         showToast(names[id]);
       },
@@ -1120,6 +1178,7 @@ export default function App() {
       onCollectEvidence: (count) => onCollectEvidenceRef.current(count),
       onInterceptDrone: () => onInterceptDroneRef.current(),
       onJobMarkerInteract: () => onJobMarkerInteractRef.current(),
+      onHustleBeaconInteract: (id) => onHustleBeaconInteractRef.current(id),
       onVehicleDamage: (amt) => onVehicleDamageRef.current(amt),
     });
 
@@ -1141,6 +1200,66 @@ export default function App() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showToast]);
+
+  // Sync active drink buff expiration & unlock Stun Pistol in M02+
+  useEffect(() => {
+    if (completedMissions.includes('M01') && !unlockedWeapons.includes('stun_pistol')) {
+      setUnlockedWeapons((prev) => (prev.includes('stun_pistol') ? prev : [...prev, 'stun_pistol']));
+      worldRef.current?.unlockWeapon('stun_pistol');
+    }
+  }, [completedMissions, unlockedWeapons]);
+
+  useEffect(() => {
+    if (!activeDrinkBuff) {
+      worldRef.current?.setDrinkBuff(0, 0);
+      return;
+    }
+    worldRef.current?.setDrinkBuff(activeDrinkBuff.meleeBoostPct, activeDrinkBuff.intoxicationLevel);
+    const remaining = Math.max(250, activeDrinkBuff.expiresAtMs - Date.now());
+    const t = window.setTimeout(() => {
+      setActiveDrinkBuff(null);
+      worldRef.current?.setDrinkBuff(0, 0);
+    }, remaining);
+    return () => window.clearTimeout(t);
+  }, [activeDrinkBuff]);
+
+  const handleOrderBarDrink = (drink: BarDrinkDef) => {
+    if (cash < drink.cost) {
+      showToast(`Need ₹${drink.cost.toLocaleString('en-IN')} for ${drink.name}.`);
+      return;
+    }
+    setCash((c) => c - drink.cost);
+    soundEngine.playCashChime();
+    setActiveDrinkBuff({
+      name: drink.name,
+      composureBoost: drink.composureBoost,
+      meleeBoostPct: drink.meleeBoostPct,
+      intoxicationLevel: drink.intoxicationLevel,
+      expiresAtMs: Date.now() + drink.durationSec * 1000,
+    });
+    setBarMenuOpen(false);
+    showToast(`${drink.name} served! ${drink.effectSummary}`);
+  };
+
+  const handleSelectOrBuyWeapon = (wId: WeaponId) => {
+    const def = WEAPON_ARSENAL.find((w) => w.id === wId);
+    if (!def) return;
+    if (unlockedWeapons.includes(wId)) {
+      worldRef.current?.setEquippedWeapon(wId);
+      setWeaponWheelOpen(false);
+      return;
+    }
+    if (cash < def.cost) {
+      showToast(`Need ₹${def.cost.toLocaleString('en-IN')} to unlock ${def.name}.`);
+      return;
+    }
+    setCash((c) => c - def.cost);
+    setUnlockedWeapons((prev) => [...prev, wId]);
+    worldRef.current?.unlockWeapon(wId);
+    worldRef.current?.setEquippedWeapon(wId);
+    soundEngine.playCashChime();
+    setWeaponWheelOpen(false);
+  };
 
   // Sync mission beacon, drone mission, and dynamic flood state
   useEffect(() => {
@@ -1265,6 +1384,9 @@ export default function App() {
         } else if (e.code === 'KeyH') {
           e.preventDefault();
           setHudHidden((v) => !v);
+        } else if (e.code === 'KeyQ' && e.repeat) {
+          e.preventDefault();
+          setWeaponWheelOpen(true);
         } else if (e.code === 'KeyL') {
           soundEngine.playUiClick();
           const next = !ledgerOpen;
@@ -1279,7 +1401,14 @@ export default function App() {
       }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'KeyQ') setWeaponWheelOpen(false);
+    };
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', onKeyUp);
+    };
   }, [
     flowScreen,
     activeCutscene,
@@ -2252,6 +2381,25 @@ export default function App() {
               )}
 
               <button
+                onClick={() => setModeSelectorOpen((v) => !v)}
+                className="px-3 py-1.5 rounded-full hover:bg-white/15 active:bg-white/22 text-[12.5px] font-medium text-white flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                title="Choose Play Mode: Heist / Flood Scam / Side Work / Open-World Explore"
+              >
+                <Briefcase className="w-3.5 h-3.5 text-amber-300" />
+                <span>Modes</span>
+              </button>
+
+              <button
+                onClick={() => setWeaponWheelOpen((v) => !v)}
+                className="px-3 py-1.5 rounded-full hover:bg-white/15 active:bg-white/22 text-[12.5px] font-medium text-white flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                title="Non-Lethal Arsenal & Weapon Wheel (Hold Q or Keys 1-4 · G Flash)"
+              >
+                <Swords className="w-3.5 h-3.5 text-cyan-300" />
+                <span>{WEAPON_ARSENAL.find((w) => w.id === telemetry.activeWeapon)?.shortName ?? 'Arsenal'}</span>
+                <span className="liquid-glass-keycap">Q</span>
+              </button>
+
+              <button
                 onClick={() => setHudHidden(true)}
                 className="px-3.5 py-1.5 rounded-full hover:bg-white/15 active:bg-white/22 text-[13px] font-medium text-white/85 hover:text-white flex items-center gap-2 transition-colors whitespace-nowrap"
               >
@@ -2569,6 +2717,193 @@ export default function App() {
           showToast('Rested at Safehouse — health & stamina restored to 100%.');
         }}
       />
+
+      {/* Liquid Glass Play-Mode Selector Notification (Heist / Flood Scam / Side Work / Open-World Explore) */}
+      {modeSelectorOpen && flowScreen === 'GAME' && !activeCutscene && !isArrested && (
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-30 w-[94vw] max-w-2xl">
+          <div className="liquid-glass-panel rounded-3xl p-4 sm:p-5 border border-cyan-300/30 shadow-2xl">
+            <div className="flex items-center justify-between mb-3">
+              <div>
+                <p className="text-[10.5px] uppercase tracking-[0.2em] text-cyan-300 font-semibold">
+                  RONA Live Dispatch · Choose Your Mode
+                </p>
+                <h3 className="text-base font-bold text-white">
+                  How do you want to run RONA tonight?
+                </h3>
+              </div>
+              <button
+                onClick={() => {
+                  soundEngine.init();
+                  setModeSelectorOpen(false);
+                }}
+                className="px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 text-xs text-white"
+              >
+                Dismiss
+              </button>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <button
+                onClick={() => {
+                  soundEngine.init();
+                  setModeSelectorOpen(false);
+                  setPhoneInitialTab('line');
+                  setPhoneOpen(true);
+                  showToast('HEIST & SCAM MODE: Dial marks on The Line or follow your Mission Beacon!');
+                }}
+                className="p-3 rounded-2xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-300/35 text-left transition-all"
+              >
+                <div className="text-xs font-bold text-cyan-200 mb-0.5">1. Heist & Scam</div>
+                <div className="text-[11px] text-slate-300 leading-tight">Run The Line &amp; 8-Act Story</div>
+              </button>
+              <button
+                onClick={() => {
+                  soundEngine.init();
+                  handleSetFloodStage(3);
+                  setModeSelectorOpen(false);
+                  pushNotification('MONSOON ALERT', 'Stage 3 Flood Activated', '1.2m water in Dockside & Old Rona! Floating trees & flood scams live.', 'cyan');
+                }}
+                className="p-3 rounded-2xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-300/35 text-left transition-all"
+              >
+                <div className="text-xs font-bold text-sky-200 mb-0.5">2. Flood Crisis</div>
+                <div className="text-[11px] text-slate-300 leading-tight">1.2m Flood, Floating Trees &amp; Scams</div>
+              </button>
+              <button
+                onClick={() => {
+                  soundEngine.init();
+                  setModeSelectorOpen(false);
+                  setMissionsDrawerOpen(true);
+                  showToast('SIDE WORK: Visit glowing world beacons [E] or Neon Bars (Copper Still / Cyber-Toddy)!');
+                }}
+                className="p-3 rounded-2xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-300/35 text-left transition-all"
+              >
+                <div className="text-xs font-bold text-amber-200 mb-0.5">3. Side Work &amp; Bars</div>
+                <div className="text-[11px] text-slate-300 leading-tight">Bootleg Runs, Races &amp; Drinks</div>
+              </button>
+              <button
+                onClick={() => {
+                  soundEngine.init();
+                  setRadioState(soundEngine.nextRadioStation());
+                  setModeSelectorOpen(false);
+                  showToast('OPEN-WORLD EXPLORE: Roam infinite RONA! Press [R] in vehicles for Rona Pop FM.');
+                }}
+                className="p-3 rounded-2xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-300/35 text-left transition-all"
+              >
+                <div className="text-xs font-bold text-emerald-200 mb-0.5">4. Free Explore</div>
+                <div className="text-[11px] text-slate-300 leading-tight">Infinite City + Pop FM Audio</div>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Liquid Glass Non-Lethal Weapon Wheel (Hold Q or Click Arsenal Pill) */}
+      {weaponWheelOpen && flowScreen === 'GAME' && (
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/55 backdrop-blur-sm"
+          onClick={() => setWeaponWheelOpen(false)}
+        >
+          <div
+            className="liquid-glass-panel rounded-3xl p-6 max-w-xl w-[92vw] border border-white/20 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <p className="text-[11px] uppercase tracking-[0.2em] text-cyan-300 font-semibold">
+                  Non-Lethal Tactical Arsenal · Zero Gore
+                </p>
+                <h3 className="text-lg font-bold text-white">Select or Unlock Gear (Keys 1–4 · [G] Flash-Canister)</h3>
+              </div>
+              <button
+                onClick={() => setWeaponWheelOpen(false)}
+                className="px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 text-xs text-white"
+              >
+                Close
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {WEAPON_ARSENAL.map((w) => {
+                const unlocked = unlockedWeapons.includes(w.id);
+                const active = telemetry.activeWeapon === w.id;
+                return (
+                  <button
+                    key={w.id}
+                    onClick={() => handleSelectOrBuyWeapon(w.id)}
+                    className={`text-left p-3.5 rounded-2xl border transition-all ${
+                      active
+                        ? 'bg-cyan-500/20 border-cyan-300/70 shadow-lg'
+                        : 'bg-white/5 hover:bg-white/10 border-white/15'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-xs font-bold text-white">
+                        [{w.slot}] {w.name}
+                      </span>
+                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-white/10 text-cyan-200">
+                        {active ? 'EQUIPPED' : unlocked ? 'EQUIP' : `₹${w.cost.toLocaleString('en-IN')}`}
+                      </span>
+                    </div>
+                    <p className="text-[11.5px] text-slate-300 leading-snug">{w.role}</p>
+                    <p className="text-[10.5px] text-emerald-300/90 mt-1">{w.nonLethalNote}</p>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="mt-3 pt-3 border-t border-white/10 flex items-center justify-between text-xs text-slate-300">
+              <span>[G] Neural Flash-Canister: Disorients STF vision cones in 12m</span>
+              {activeDrinkBuff && (
+                <span className="text-amber-300 font-semibold">
+                  Buff: {activeDrinkBuff.name} ({activeDrinkBuff.meleeBoostPct > 0 ? `+${activeDrinkBuff.meleeBoostPct}% Melee` : `+${activeDrinkBuff.composureBoost}% Composure`})
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Liquid Glass Nightlife Bar Counter Menu */}
+      {barMenuOpen && (
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm"
+          onClick={() => setBarMenuOpen(false)}
+        >
+          <div
+            className="liquid-glass-panel rounded-3xl p-6 max-w-md w-[90vw] border border-amber-300/25 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between mb-3">
+              <div>
+                <p className="text-[11px] uppercase tracking-[0.2em] text-amber-300 font-semibold">
+                  {telemetry.zone}
+                </p>
+                <h3 className="text-lg font-bold text-white">Neon Taproom Counter</h3>
+              </div>
+              <button
+                onClick={() => setBarMenuOpen(false)}
+                className="px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 text-xs text-white"
+              >
+                Leave
+              </button>
+            </div>
+            <div className="space-y-3">
+              {BAR_DRINKS.map((drink) => (
+                <button
+                  key={drink.id}
+                  onClick={() => handleOrderBarDrink(drink)}
+                  className="w-full text-left p-3.5 rounded-2xl bg-white/5 hover:bg-amber-500/15 border border-white/15 hover:border-amber-300/50 transition-all"
+                >
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-sm font-bold text-white">{drink.name}</span>
+                    <span className="text-xs font-semibold text-amber-300">
+                      ₹{drink.cost} · {drink.strengthLabel}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-300 leading-snug">{drink.effectSummary}</p>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Floating Translucent Liquid Glass Burner Smartphone (Tab) */}
       <LiquidBurnerOverlay

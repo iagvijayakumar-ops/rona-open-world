@@ -44,6 +44,143 @@ export interface ActiveJobState {
   vehicleDamageTaken: number;
 }
 
+export interface HustleBeaconDef {
+  id: 'bootleg_run' | 'car_boost' | 'flyover_sprint' | 'flood_hijack' | 'turf_protection';
+  title: string;
+  shortLabel: string;
+  category: JobCategory;
+  district: string;
+  x: number;
+  z: number;
+  targetX: number;
+  targetZ: number;
+  targetLabel: string;
+  rewardCash: number;
+  rewardRep: number;
+  timeLimitSec: number;
+  colorHex: number;
+  description: string;
+  requiresFlood?: boolean;
+  requiresVehicle?: boolean;
+}
+
+export const OPEN_CITY_HUSTLE_BEACONS: HustleBeaconDef[] = [
+  {
+    id: 'bootleg_run',
+    title: 'Contraband Liquor & Synth-Tonic Run',
+    shortLabel: 'Bootleg Bar Run',
+    category: 'driving',
+    district: 'Dockside → Silk Grid South',
+    x: 122,
+    z: 96,
+    targetX: 24,
+    targetZ: 48,
+    targetLabel: 'Cyber-Toddy Lounge',
+    rewardCash: 20000,
+    rewardRep: 15,
+    timeLimitSec: 120,
+    colorHex: 0xf59e0b,
+    description: 'Haul illicit luxury spirits & Synth-Tonics from Dockside to Cyber-Toddy Lounge before police patrols lock the avenue.',
+    requiresVehicle: true,
+  },
+  {
+    id: 'car_boost',
+    title: 'Corporate Car Boost (Chop-Shop)',
+    shortLabel: 'Luxury Car Boost',
+    category: 'driving',
+    district: 'Koramangala-9 → Dockside',
+    x: 128,
+    z: -94,
+    targetX: 76,
+    targetZ: -30,
+    targetLabel: 'Underground Mod Garage',
+    rewardCash: 25000,
+    rewardRep: 18,
+    timeLimitSec: 115,
+    colorHex: 0xec4899,
+    description: 'Boost a marked corporate luxury sedan in Koramangala-9 and deliver it to the Mod Garage with minimal bodywork damage.',
+    requiresVehicle: true,
+  },
+  {
+    id: 'flyover_sprint',
+    title: 'Flyover Midnight Sprint',
+    shortLabel: 'Flyover Race',
+    category: 'street',
+    district: 'Central Elevated Flyover',
+    x: -165,
+    z: -56,
+    targetX: 165,
+    targetZ: -56,
+    targetLabel: 'East Flyover Finish Gate',
+    rewardCash: 30000,
+    rewardRep: 22,
+    timeLimitSec: 75,
+    colorHex: 0x22d3ee,
+    description: 'High-speed midnight time trial across the Central Elevated Flyover. Beat the 75-second clock for ₹30,000.',
+    requiresVehicle: true,
+  },
+  {
+    id: 'flood_hijack',
+    title: 'Flood-Relief Supply Van Hijack',
+    shortLabel: 'Flood Supply Hijack',
+    category: 'flood',
+    district: 'Dockside → Old Silk Pawn',
+    x: 156,
+    z: 148,
+    targetX: 44,
+    targetZ: 20,
+    targetLabel: 'Old Silk Pawn & Fence',
+    rewardCash: 35000,
+    rewardRep: 24,
+    timeLimitSec: 130,
+    colorHex: 0x38bdf8,
+    description: 'Intercept a corrupt contractor supply truck hoarding emergency flood relief in Dockside and fence the cargo.',
+    requiresFlood: true,
+    requiresVehicle: true,
+  },
+  {
+    id: 'turf_protection',
+    title: 'Turf Protection & Debt Collection',
+    shortLabel: 'Turf Shake-Down',
+    category: 'street',
+    district: 'Silk Grid',
+    x: -46,
+    z: 36,
+    targetX: -18,
+    targetZ: 22,
+    targetLabel: 'Sharma Chai Tapri',
+    rewardCash: 12000,
+    rewardRep: 12,
+    timeLimitSec: 110,
+    colorHex: 0x10b981,
+    description: 'Intimidate rival crew collectors harassing Silk Grid shopkeepers using non-lethal shock-baton combat.',
+    requiresVehicle: false,
+  },
+];
+
+export function createHustleJobFromBeacon(beacon: HustleBeaconDef): RepeatableJob {
+  return {
+    id: `hustle_${beacon.id}_${Date.now()}`,
+    category: beacon.category,
+    title: beacon.title,
+    client: 'Underworld Street Hustle',
+    district: beacon.district,
+    difficulty: beacon.rewardCash >= 30000 ? 'Hard' : 'Medium',
+    description: beacon.description,
+    objectivePrompt: `Deliver to ${beacon.targetLabel}`,
+    pickupX: beacon.x,
+    pickupZ: beacon.z,
+    targetX: beacon.targetX,
+    targetZ: beacon.targetZ,
+    rewardCash: beacon.rewardCash,
+    rewardRep: beacon.rewardRep,
+    districtTrustDelta: 5,
+    timeLimitSec: beacon.timeLimitSec,
+    requiresVehicle: beacon.requiresVehicle,
+    floodPriority: beacon.requiresFlood,
+  };
+}
+
 export interface WorldEventAlert {
   id: string;
   title: string;

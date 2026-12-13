@@ -21,12 +21,30 @@ export interface ChunkBuildingCollider {
   height: number;
 }
 
+interface FloodTreeRef {
+  mesh: THREE.Object3D;
+  baseX: number;
+  baseZ: number;
+  baseRotY: number;
+  phase: number;
+  driftDir: number;
+}
+
+interface FloodBuildingRef {
+  mesh: THREE.Object3D;
+  baseY: number;
+  tiltSign: number;
+  phase: number;
+}
+
 interface ActiveChunk {
   key: string;
   cx: number;
   cz: number;
   group: THREE.Group;
   colliders: ChunkBuildingCollider[];
+  floodTrees: FloodTreeRef[];
+  floodBuildings: FloodBuildingRef[];
 }
 
 function hash2D(cx: number, cz: number, salt = 0): number {
@@ -160,11 +178,14 @@ export class WorldChunkManager {
     this.roadMat = new THREE.MeshStandardMaterial({
       map: textures.asphalt,
       roughnessMap: textures.asphaltRoughness,
+      bumpMap: textures.asphaltBump,
+      bumpScale: 0.03,
       emissive: new THREE.Color(0xffffff),
       emissiveMap: textures.asphaltEmissive,
-      emissiveIntensity: 0.22,
+      emissiveIntensity: 0.14,
       roughness: 0.92,
-      metalness: 0.22,
+      metalness: 0.25,
+      envMapIntensity: 1.25,
     });
 
     this.billboardMats = textures.billboards.map(
@@ -373,6 +394,8 @@ export class WorldChunkManager {
   private buildChunk(cx: number, cz: number): ActiveChunk {
     const group = new THREE.Group();
     const colliders: ChunkBuildingCollider[] = [];
+    const floodTrees: FloodTreeRef[] = [];
+    const floodBuildings: FloodBuildingRef[] = [];
     const baseX = cx * CHUNK_SIZE;
     const baseZ = cz * CHUNK_SIZE;
     group.position.set(baseX, 0, baseZ);
@@ -457,6 +480,15 @@ export class WorldChunkManager {
       building.rotation.y = rot;
       group.add(building);
 
+      if ((theme === 'industrial' || theme === 'old_rona') && seed % 2 === 0) {
+        floodBuildings.push({
+          mesh: building,
+          baseY: 0,
+          tiltSign: seed % 4 < 2 ? 1 : -1,
+          phase: (seed % 7) * 0.7,
+        });
+      }
+
       colliders.push({
         minX: baseX + ox - halfFootprint,
         maxX: baseX + ox + halfFootprint,
@@ -518,13 +550,49 @@ export class WorldChunkManager {
     }
 
     if (this.bank) {
-      const tKey = this.treeKeys[cSeed % this.treeKeys.length];
-      const tree = cloneCyberpunkFoliage(this.bank.nature[tKey], 5.6 + (cSeed % 3) * 0.9, this.textures, false, cSeed % 9);
-      if (tree) {
-        tree.position.set(10.5, 0, -22);
-        tree.rotation.y = (cSeed % 6) * 0.9;
-        group.add(tree);
-      }
+      const treeSpots: [number, number][] = [
+        [10.5, -22],
+        [-10.5, 22],
+        [10.5, 42],
+        [-10.5, -42],
+        [46, 10.5],
+        [-46, -10.5],
+      ];
+      const isLowLyingTheme = theme === 'industrial' || theme === 'old_rona';
+      treeSpots.forEach(([tx, tz], tIdx) => {
+        const tSeed = (cSeed + tIdx * 17) >>> 0;
+        const tKey = this.treeKeys[tSeed % this.treeKeys.length];
+        const tree = cloneCyberpunkFoliage(
+          this.bank!.nature[tKey],
+          5.4 + (tSeed % 3) * 1.0,
+          this.textures,
+          false,
+          tSeed % 9
+        );
+        if (tree) {
+          const rotY = (tSeed % 6) * 0.9;
+          tree.position.set(tx, 0, tz);
+          tree.rotation.y = rotY;
+          group.add(tree);
+          colliders.push({
+            minX: baseX + tx - 0.78,
+            maxX: baseX + tx + 0.78,
+            minZ: baseZ + tz - 0.78,
+            maxZ: baseZ + tz + 0.78,
+            height: 4.5,
+          });
+          if (isLowLyingTheme || tIdx % 2 === 0) {
+            floodTrees.push({
+              mesh: tree,
+              baseX: tx,
+              baseZ: tz,
+              baseRotY: rotY,
+              phase: (tSeed % 11) * 0.57,
+              driftDir: tSeed % 2 === 0 ? 1 : -1,
+            });
+          }
+        }
+      });
     }
 
     return {
@@ -533,7 +601,42 @@ export class WorldChunkManager {
       cz,
       group,
       colliders,
+      floodTrees,
+      floodBuildings,
     };
+  }
+
+  public updateFloodEffects(floodActive: boolean, floodDepthM: number, elapsedSec: number) {
+    const submerged = floodActive && floodDepthM > 0.45;
+    for (const chunk of this.activeChunks.values()) {
+      for (let i = 0; i < chunk.floodTrees.length; i++) {
+        const ft = chunk.floodTrees[i];
+        if (submerged) {
+          ft.mesh.rotation.z = 1.28 * ft.driftDir + Math.sin(elapsedSec * 1.3 + ft.phase) * 0.12;
+          ft.mesh.rotation.x = Math.cos(elapsedSec * 1.1 + ft.phase) * 0.16;
+          ft.mesh.rotation.y = ft.baseRotY + elapsedSec * 0.18 * ft.driftDir;
+          ft.mesh.position.y = floodDepthM - 0.18 + Math.sin(elapsedSec * 1.9 + ft.phase) * 0.1;
+          ft.mesh.position.x = ft.baseX + Math.sin(elapsedSec * 0.25 + ft.phase) * 3.2 * ft.driftDir;
+          ft.mesh.position.z = ft.baseZ + Math.cos(elapsedSec * 0.22 + ft.phase) * 2.4;
+        } else if (ft.mesh.rotation.z !== 0 || ft.mesh.position.y !== 0) {
+          ft.mesh.rotation.set(0, ft.baseRotY, 0);
+          ft.mesh.position.set(ft.baseX, 0, ft.baseZ);
+        }
+      }
+
+      for (let i = 0; i < chunk.floodBuildings.length; i++) {
+        const fb = chunk.floodBuildings[i];
+        if (submerged) {
+          fb.mesh.position.y = -0.65 - (fb.phase % 0.45);
+          fb.mesh.rotation.z = fb.tiltSign * 0.085;
+          fb.mesh.rotation.x = 0.045 * fb.tiltSign;
+        } else if (fb.mesh.position.y !== fb.baseY) {
+          fb.mesh.position.y = fb.baseY;
+          fb.mesh.rotation.z = 0;
+          fb.mesh.rotation.x = 0;
+        }
+      }
+    }
   }
 
   public dispose() {
@@ -641,7 +744,10 @@ export type ExtraInteriorId =
   | 'MAYORS_OFFICE'
   | 'TREASURY'
   | 'POLICE_HQ'
-  | 'GARAGE';
+  | 'GARAGE'
+  | 'BAR_COPPER_STILL'
+  | 'BAR_CYBER_TODDY'
+  | 'BAR_VELVET_VAULT';
 
 export interface ExtraInteriorConfig {
   id: ExtraInteriorId;
@@ -764,6 +870,51 @@ export const EXTRA_INTERIOR_CONFIGS: ExtraInteriorConfig[] = [
     hotspotId: 'garage_terminal',
     hotspotLabel: 'Open Vehicle Garage & Street Delivery',
     roomTitle: 'UNDERGROUND MOD GARAGE',
+  },
+  {
+    id: 'BAR_COPPER_STILL',
+    origin: new THREE.Vector3(114, 82, -108),
+    doorPos: new THREE.Vector3(108, 0, -102),
+    exitPos: new THREE.Vector3(104, 0, -102),
+    doorLabel: 'Enter The Copper Still (Speakeasy Bar)',
+    ringColor: 0xf59e0b,
+    floorColor: 0x241811,
+    wallColor: 0x332018,
+    accentColor: 0xfbbf24,
+    lightColor: 0xfde68a,
+    hotspotId: 'bar_counter_copper',
+    hotspotLabel: 'Order Drinks at Bar Counter (Ginger Fizz / Blackout Toddy)',
+    roomTitle: 'THE COPPER STILL · SPEAKEASY',
+  },
+  {
+    id: 'BAR_CYBER_TODDY',
+    origin: new THREE.Vector3(30, 82, 54),
+    doorPos: new THREE.Vector3(24, 0, 48),
+    exitPos: new THREE.Vector3(20, 0, 48),
+    doorLabel: 'Enter Cyber-Toddy Lounge (Neon Bar)',
+    ringColor: 0xec4899,
+    floorColor: 0x1b1226,
+    wallColor: 0x261838,
+    accentColor: 0xf472b6,
+    lightColor: 0xfbcfe8,
+    hotspotId: 'bar_counter_cyber',
+    hotspotLabel: 'Order Drinks at Bar Counter (Ginger Fizz / Blackout Toddy)',
+    roomTitle: 'CYBER-TODDY LOUNGE',
+  },
+  {
+    id: 'BAR_VELVET_VAULT',
+    origin: new THREE.Vector3(-114, 82, 84),
+    doorPos: new THREE.Vector3(-108, 0, 78),
+    exitPos: new THREE.Vector3(-104, 0, 78),
+    doorLabel: 'Enter Velvet Vault (Old Rona Bar)',
+    ringColor: 0xa855f7,
+    floorColor: 0x1e1324,
+    wallColor: 0x2c1b36,
+    accentColor: 0xc084fc,
+    lightColor: 0xe9d5ff,
+    hotspotId: 'bar_counter_velvet',
+    hotspotLabel: 'Order Drinks at Bar Counter (Ginger Fizz / Blackout Toddy)',
+    roomTitle: 'VELVET VAULT SPEAKEASY',
   },
 ];
 
